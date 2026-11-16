@@ -283,6 +283,7 @@ struct PhoneCard: View {
 
         count += try page(ControlPanel.hubFixture(model: request, category: .glasses), width: 760, height: 1700, name: "page-7-pending-enrollment-760", out: out)
         count += try page(ControlPanel.hubFixture(model: ready, category: .glasses), width: 760, height: 1900, name: "page-8-empty-enrollment-760", out: out)
+        count += try page(ControlPanel.hubFixture(model: failedCheck, category: .glasses), width: 760, height: 1700, name: "page-9-enrollment-check-failed-760", out: out)
 
         // The card, one step each.
         let cardWidth: CGFloat = 720 + 32
