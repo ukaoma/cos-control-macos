@@ -606,6 +606,18 @@ need(helper.count(delete_call) == set_fn.count(delete_call) + require_fn.count(d
      and helper.count("candidate.providerEnvironment = provider") == 2
      and helper.count("providerEnvironment: try captureProviderEnvironment(previous: previous)") == 1,
      "phone switch: no revoke outside the switch", "only set-phone-approvals revokes or writes the switch; install, update, rollback and repair never do")
+# X1's read of d2a46ba (2026-11-16): the mismatch refusal's fix (Off, then On) goes through applyManagedProviderEnvironment,
+# which writes the manifest's own providerEnvironment; only the manifest build captures, so the check cannot block its own fix.
+self_tests = body_of(helper, helper.index("private func selfTestWork() throws")) + body_of(helper, helper.index("private func selfTest() throws"))
+need(helper.count("try captureProviderEnvironment(") == 4
+     and helper.count("providerEnvironment: try captureProviderEnvironment(previous: previous)") == 1
+     and self_tests.count("try captureProviderEnvironment(") == 3,
+     "install carries phone switch: one capture site", "only the manifest build and the self-tests call captureProviderEnvironment; the switch's own apply path never does")
+# X1: the refusal holds in every case, including a saved Off with only the LaunchAgent on (no phone enrolled then).
+need('static let mismatchMessage = "Nothing was installed: the phone approvals setting the server runs with differs from the one COS saved. '
+     'To fix it, turn phone approvals off and on again in Settings. That removes any enrolled phone; enroll it again after. Then try again."' in pairing
+     and "still set up" not in pairing,
+     "install refuses a changed phone switch: copy", "the refusal claims no enrolled phone; it says what to do in every case")
 scripts_dir = root / "scripts"
 named = sorted(str(f.relative_to(root)) for f in scripts_dir.rglob("*") if f.is_file() and "set-phone-approvals" in f.read_text(encoding="utf-8", errors="ignore"))
 need(not named, "phone switch: no script", f"no install, update, repair or release script runs set-phone-approvals (found: {named})")

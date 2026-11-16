@@ -697,7 +697,7 @@ enum ProviderEnvironmentCore {
         }
         return nil
     }
-    static let mismatchMessage = "Nothing was installed: the phone approvals setting the server runs with differs from the one COS saved, and your phone is still set up. To fix it, turn phone approvals off and on again in Settings (that removes the enrolled phone; enroll it again after), then try again."
+    static let mismatchMessage = "Nothing was installed: the phone approvals setting the server runs with differs from the one COS saved. To fix it, turn phone approvals off and on again in Settings. That removes any enrolled phone; enroll it again after. Then try again."
 }
 
 // MARK: - The phone approvals switch (option A, lead 2026-11-11 21:31)
