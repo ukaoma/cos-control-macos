@@ -6,12 +6,16 @@ Usage: python3 -I scripts/fill-web-key-pins.py <server tarball> <web-key-assets.
 The two hashes are derived here from the tarball members package/server/web-control/.manifest.json and
 package/server/web-signer/.manifest.json (bytes as packed, final newline included), never typed by hand. Nothing is
 extracted to disk. The tarball must say it is <version>, both manifests must be regular files in Control's shape
-(v 1, sha256, the five signer paths), and the result must pass the rules WebKeyAssetsCore.pins enforces. Anything
+(v 1, sha256, exactly the five signer paths, or those five plus the two signer fonts: the sets
+WebKeyAssetsCore.signerPathSets accepts), and the result must pass the rules WebKeyAssetsCore.pins enforces. Anything
 else refuses with exit 1 and writes nothing. See Resources/web-key-assets.README.md.
 """
 import hashlib, json, re, sys, tarfile
 
-SIGNER_PATHS = {"/index.html", "/signer-proof.js", "/signer-store.js", "/signer.js", "/signer.css"}
+SIGNER_PATHS = frozenset({"/index.html", "/signer-proof.js", "/signer-store.js", "/signer.js", "/signer.css"})
+SIGNER_FONTS = frozenset({"/fonts/DMSans.ttf", "/fonts/Fraunces.ttf"})
+# The same two sets as WebKeyAssetsCore.signerPathSets (7.0.50 and older, then 7.0.51 with its fonts); never a subset or a mix.
+SIGNER_PATH_SETS = (SIGNER_PATHS, SIGNER_PATHS | SIGNER_FONTS)
 
 
 def refuse(why):
@@ -45,8 +49,8 @@ with tarfile.open(tgz, "r:gz") as t:
                 or not isinstance(files, dict) or not files \
                 or not all(isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v) for v in files.values()):
             refuse(name + " is not a v1 sha256 manifest")
-        if key == "webSignerManifestSha256" and set(files) != SIGNER_PATHS:
-            refuse(name + " does not list exactly the five signer files")
+        if key == "webSignerManifestSha256" and frozenset(files) not in SIGNER_PATH_SETS:
+            refuse(name + " does not list exactly the five signer files, or those five plus the two signer fonts")
         digests[key] = hashlib.sha256(data).hexdigest()
 
 with open(out) as f:

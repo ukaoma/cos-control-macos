@@ -622,6 +622,53 @@ scripts_dir = root / "scripts"
 named = sorted(str(f.relative_to(root)) for f in scripts_dir.rglob("*") if f.is_file() and "set-phone-approvals" in f.read_text(encoding="utf-8", errors="ignore"))
 need(not named, "phone switch: no script", f"no install, update, repair or release script runs set-phone-approvals (found: {named})")
 
+# Codex's audit (2026-11-16): the row generator must accept exactly the signer sets WebKeyAssetsCore accepts, or G5 refuses
+# the 7.0.51 tarball (it ships the two fonts). First the lists agree; then the generator runs on throwaway tarballs.
+import io, json as _json, os, subprocess, tarfile, tempfile
+gen_src = code("scripts/fill-web-key-pins.py")
+def swift_set(name):
+    m = re.search(r"static let " + name + r": Set<String> = (?:signerPaths\.union\()?\[([^\]]*)\]", pairing)
+    return set(re.findall(r'"([^"]+)"', m.group(1))) if m else None
+core_five, core_fonts_union = swift_set("signerPaths"), swift_set("signerPathsWithFonts")
+def py_set(name):
+    m = re.search(name + r' = frozenset\(\{([^}]*)\}\)', gen_src)
+    return set(re.findall(r'"([^"]+)"', m.group(1))) if m else None
+need(core_five is not None and core_fonts_union is not None and py_set("SIGNER_PATHS") == core_five
+     and py_set("SIGNER_FONTS") == core_fonts_union
+     and "static let signerPathSets: [Set<String>] = [signerPaths, signerPathsWithFonts]" in pairing
+     and "SIGNER_PATH_SETS = (SIGNER_PATHS, SIGNER_PATHS | SIGNER_FONTS)" in gen_src,
+     "pin row generator: same signer sets", "fill-web-key-pins.py and WebKeyAssetsCore name the same five paths and the same two fonts")
+def gen_run(signer_paths, version="7.0.99"):
+    with tempfile.TemporaryDirectory() as d:
+        def manifest(paths):
+            return (_json.dumps({"v": 1, "algorithm": "sha256", "files": {p: "a" * 64 for p in sorted(paths)}}) + "\n").encode()
+        members = {"package/package.json": _json.dumps({"version": version}).encode(),
+                   "package/server/web-control/.manifest.json": manifest({"/index.html", "/app.js"}),
+                   "package/server/web-signer/.manifest.json": manifest(signer_paths)}
+        tgz = os.path.join(d, "s.tgz")
+        with tarfile.open(tgz, "w:gz") as tf:
+            for n, b in members.items():
+                ti = tarfile.TarInfo(n); ti.size = len(b); tf.addfile(ti, io.BytesIO(b))
+        pins_path = os.path.join(d, "pins.json"); before = '{"v":1,"releases":{"7.0.50":{"x":"y"}}}\n'
+        open(pins_path, "w").write(before)
+        r = subprocess.run([sys.executable, "-I", str(root / "scripts/fill-web-key-pins.py"), tgz, pins_path, version], capture_output=True, text=True)
+        after = open(pins_path).read()
+        try:
+            releases = _json.loads(after).get("releases") or {}
+        except (ValueError, AttributeError):
+            releases = {}
+        return r.returncode, after == before, releases.get(version) if r.returncode == 0 else None, releases.get("7.0.50")
+five = {"/index.html", "/signer-proof.js", "/signer-store.js", "/signer.js", "/signer.css"}
+fonts = {"/fonts/DMSans.ttf", "/fonts/Fraunces.ttf"}
+ok5, ok7 = gen_run(five), gen_run(five | fonts)
+need(ok5[0] == 0 and ok5[2] is not None and ok7[0] == 0 and ok7[2] is not None and ok7[3] == {"x": "y"}
+     and set(ok7[2]) == {"webControlManifestSha256", "webSignerManifestSha256"},
+     "pin row generator: fonts", "the five, or the five plus both fonts, fill a row and keep the 7.0.50 row")
+bad = [gen_run(five | {"/fonts/DMSans.ttf"}), gen_run(five | fonts | {"/extra.js"}), gen_run(five - {"/signer.css"}),
+       gen_run(fonts | {"/index.html"})]
+need(all(code_ != 0 and unchanged for code_, unchanged, _, _ in bad),
+     "pin row generator: other sets", "one font, an extra file, a missing file, or a mix refuses and writes nothing")
+
 if failed:
     sys.exit(f"web key pins: {len(failed)} failed")
 print("web key pins: all passed")
