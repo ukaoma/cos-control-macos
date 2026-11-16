@@ -199,4 +199,19 @@ need('python3 "$ROOT/Tests/drop-it-helper-checks.py" "$TMP/cos-control-helper"' 
 for lane in ("pins", "models", "wiring"):
     need(f'COS_DROP_IT_LANE={lane} zsh "$ROOT/Tests/run-drop-it.sh"' in run_sh, "lanes wired", f"Tests/run.sh runs the {lane} lane")
 
+# 0.5.401 (Miles 2026-11-16, "typing is really slow"): a keystroke must not publish the store, and a pass reads the chat once.
+dropit_src = read("Sources/DropIt.swift"); views_src = read("Sources/DropItViews.swift")
+need("    var composerDraft = \"\"" in dropit_src and "@Published var composerDraft" not in dropit_src, "typing lag",
+     "composerDraft is a plain property: a keystroke does not re-run every view of the store")
+# Every place the words go, and each reads them once (no view body, onReceive or $composerDraft subscription).
+sites = [(f, l.strip()) for f in ("Sources/DropItViews.swift", "Sources/MeetingPrepViews.swift", "Sources/ActivityWindow.swift")
+         for l in read(f).splitlines() if "composerDraft" in l]
+need(len(sites) == 8 and not any("$composerDraft" in l or "onReceive" in l for _, l in sites), "typing lag",
+     "composerDraft has its eight known writers and readers, none of them subscribed (found %d)" % len(sites))
+thread_src = views_src[views_src.index("    private var thread: some View {"):views_src.index("    private func rowView(")]
+need(thread_src.count("store.chatItems") == 2 and "let items = store.chatItems" in thread_src and "let anchor = store.chatItems.first?.id" in thread_src,
+     "typing lag", "the thread reads chatItems once per pass (plus the Load earlier anchor on a click)")
+need("let drops = DropIt.quoteIndex(store.items)" in thread_src and "DropIt.quote(for: item, drops: drops)" in views_src
+     and "DropIt.quote(for: item, in: store.items)" not in views_src, "typing lag", "cards quote by lookup, not a scan per card")
+
 print("drop it pins: %d passed" % passed)

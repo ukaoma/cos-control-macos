@@ -589,6 +589,57 @@ struct StandDown: Error {}
         let restored = try? JSONDecoder().decode(SessionChatPendingTurn.self, from: JSONEncoder().encode(bound))
         check(restored?.turnEndAskID == bound.turnEndAskID, "[question identity recovery] a pending turn persists the exact seen question")
 
+        // 0.5.401 (Miles 2026-11-16, "typing is really slow"): a keystroke re-ran the whole chat. The checks below pin the
+        // three fixes: formatters built once, quotes by lookup, and the composer's words not published.
+        do {
+            var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "America/Chicago")!
+            let start = Date(timeIntervalSince1970: 1_794_000_000)
+            func note(_ i: Int) -> DropIt.Item {
+                DropIt.Item(id: "n\(i)", kind: i % 2 == 0 ? "followup" : "ping", threadId: "t\(i % 150)", createdAt: start.addingTimeInterval(Double(i) * 900),
+                            readAt: start, source: "cos", title: nil, line: "Reply ready", links: [], actions: [], live: true, undoUntil: nil)
+            }
+            func chat(_ i: Int) -> DropIt.Item {
+                DropIt.Item(id: "c\(i)", kind: "drop", threadId: "t\(i % 150)", createdAt: start.addingTimeInterval(Double(i) * 900 - 60),
+                            readAt: start, source: "mac", title: nil, line: "chat \(i)", links: [], actions: [], live: false, undoUntil: nil)
+            }
+            let long = ((0..<300).map(note) + (0..<100).map(chat)).sorted { $0.createdAt < $1.createdAt }
+            let now = start.addingTimeInterval(400 * 900)
+            _ = DropIt.rows(long, firstNew: nil, newCount: 0, now: now, calendar: cal)   // the first pass may build each format once
+            let built = DropIt.formatterBuilds
+            for _ in 0..<3 { _ = DropIt.rows(long, firstNew: nil, newCount: 0, now: now, calendar: cal) }
+            check(DropIt.formatterBuilds == built, "[typing formatters] passes over a 400-item chat build no new formatter")
+            check(DropIt.timeLabel(start, calendar: cal) == "3:20 PM" && DropIt.timeLabel(start, calendar: cal, twentyFour: true) == "15:20",
+                  "[typing formatters] a cached formatter writes the same words")
+            check(DropIt.dayLabel(start, now: start.addingTimeInterval(3 * 86_400), calendar: cal) == "Friday"
+                  && DropIt.dayLabel(start, now: start.addingTimeInterval(30 * 86_400), calendar: cal) == "Nov 6",
+                  "[typing formatters] the day label keeps its two shapes")
+            var utc = cal; utc.timeZone = TimeZone(identifier: "UTC")!
+            check(DropIt.timeLabel(start, calendar: utc) == "9:20 PM", "[typing formatters] a calendar in another zone gets its own formatter")
+
+            // Quotes by lookup give the scan's answer: the thread's first drop, nothing for a thread with none.
+            let first = chat(7), later = DropIt.Item(id: "c7b", kind: "drop", threadId: first.threadId, createdAt: first.createdAt.addingTimeInterval(60),
+                                                    readAt: start, source: "mac", title: nil, line: "later words", links: [], actions: [], live: false, undoUntil: nil)
+            let follow = note(7), lone = DropIt.Item(id: "lone", kind: "ping", threadId: "nowhere", createdAt: start, readAt: start, source: "cos",
+                                                    title: nil, line: "x", links: [], actions: [], live: true, undoUntil: nil)
+            let drops = DropIt.quoteIndex([first, later, follow, lone])
+            check(DropIt.quote(for: follow, drops: drops, calendar: cal)?.words == "chat 7", "[typing quote] the thread's first drop is quoted")
+            check(DropIt.quote(for: lone, drops: drops, calendar: cal) == nil, "[typing quote] a thread with no drop has no quote")
+            check(DropIt.quote(for: first, drops: drops, calendar: cal) == nil, "[typing quote] a drop itself carries no quote")
+            for item in long { check(DropIt.quote(for: item, drops: DropIt.quoteIndex(long), calendar: cal)?.words == DropIt.quote(for: item, in: long, calendar: cal)?.words,
+                                     "[typing quote] lookup and the old call agree on every card") }
+
+            // The composer's words reach their readers and no longer announce every keystroke to the whole chat.
+            let typed = DropItStore()
+            var announced = 0
+            let watch = typed.objectWillChange.sink { _ in announced += 1 }
+            for word in ["A", "Ar", "Are", "Are you", "Are you able"] { typed.composerDraft = word }
+            check(announced == 0, "[typing draft] a keystroke does not announce a change to every view of the store")
+            check(typed.composerDraft == "Are you able", "[typing draft] the words are kept for the chat's return and for Prep")
+            typed.line = "control"
+            check(announced >= 1, "[typing draft] a published field still announces (the counter works)")
+            watch.cancel()
+        }
+
         // Words: no em dash, en dash or arrow in anything the chat says.
         for text in [DropIt.chatLine, DropIt.placeholder, DropIt.footReturn, DropIt.footNothingOut, DropIt.historyLine, DropIt.moveNote,
                      DropIt.offLine, DropIt.oldServerLine, DropIt.unreachableLine, DropIt.askHeldLine, DropIt.sendSessionLine, DropIt.settingDetail,

@@ -28,7 +28,12 @@ need(chat.count("if dropTargeted { DropItDropSlot().id(DropItDropSlot.anchor) }"
 need('"banners", "reminders", "p2", "p2-set"' in helper and 'case "p2-set":' in helper, "[helper] the four P2 ops")
 # Keep the jump control outside the measured scroll viewport: it must never obscure an answer.
 thread = chat[chat.index('    private var thread: some View {'):chat.index('\n    @ViewBuilder\n    private func rowView')]
-need(thread.startswith('    private var thread: some View {\n        VStack(spacing: 0) {\n            GeometryReader { viewport in\n'), "[jump layout] an outer stack owns the measured scroll viewport")
+# 0.5.401 (typing lag): the getter reads the chat's items and the quote index once, then returns the same outer stack.
+need(thread.startswith('    private var thread: some View {\n'
+                       '        // 0.5.401 (typing lag): the chat\'s items once per pass (chatItems merges, filters and sorts the whole thread on every\n'
+                       '        // read), and each thread\'s first drop once per pass for the cards\' quotes (a lookup, not a scan per card).\n'
+                       '        let items = store.chatItems\n        let drops = DropIt.quoteIndex(store.items)\n'
+                       '        return VStack(spacing: 0) {\n            GeometryReader { viewport in\n'), "[jump layout] an outer stack owns the measured scroll viewport")
 need('\n            }\n            HStack {\n                Spacer()\n                Button { jumpRequest += 1 }' in thread
      and '.overlay(' not in thread and '.safeAreaInset(' not in thread,
      "[jump layout] an unconditional sibling row reserves space outside the scroll viewport")

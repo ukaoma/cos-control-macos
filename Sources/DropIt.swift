@@ -452,15 +452,29 @@ enum DropIt {
     static func dayLabel(_ date: Date, now: Date, calendar: Calendar) -> String {
         if calendar.isDate(date, inSameDayAs: now) { return "Today" }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) { return "Yesterday" }
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.calendar = calendar; f.timeZone = calendar.timeZone
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 99
-        f.dateFormat = (0..<7).contains(days) ? "EEEE" : "MMM d"
-        return f.string(from: date)
+        return formatter((0..<7).contains(days) ? "EEEE" : "MMM d", calendar: calendar).string(from: date)
     }
     static func timeLabel(_ date: Date, calendar: Calendar, twentyFour: Bool = false) -> String {
+        formatter(twentyFour ? "HH:mm" : "h:mm a", calendar: calendar).string(from: date)
+    }
+
+    /// 0.5.401 (Miles 2026-11-16, "typing is really slow"): one formatter per format, calendar and time zone, built once.
+    /// The chat's rows ran these for every card on every keystroke, and each call built a new DateFormatter: 70 of the 71
+    /// samples in DropIt.rows on his Mac at 08:42. DateFormatter is thread-safe for formatting once configured.
+    private static let formatterLock = NSLock()
+    nonisolated(unsafe) private static var formatters: [String: DateFormatter] = [:]
+    /// How many formatters were built (the typing-lag check counts them: a render of a long chat builds none after the first).
+    nonisolated(unsafe) private(set) static var formatterBuilds = 0
+    static func formatter(_ format: String, calendar: Calendar) -> DateFormatter {
+        let key = format + "|" + String(describing: calendar.identifier) + "|" + calendar.timeZone.identifier
+        formatterLock.lock(); defer { formatterLock.unlock() }
+        if let cached = formatters[key] { return cached }
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.calendar = calendar; f.timeZone = calendar.timeZone
-        f.dateFormat = twentyFour ? "HH:mm" : "h:mm a"
-        return f.string(from: date)
+        f.dateFormat = format
+        formatters[key] = f
+        formatterBuilds += 1
+        return f
     }
 
     /// Oldest first, as the server sends them. `firstNew`: the item the "N new" line goes above (nil: none).
@@ -526,7 +540,17 @@ enum DropIt {
 
     /// The followup's quote of his drop: "You, 1:12 PM" and the words, one line.
     static func quote(for item: Item, in items: [Item], calendar: Calendar = .current) -> (who: String, words: String)? {
-        guard item.kind == "followup" || item.kind == "ping", let drop = items.first(where: { $0.kind == "drop" && $0.threadId == item.threadId }) else { return nil }
+        quote(for: item, drops: quoteIndex(items), calendar: calendar)
+    }
+    /// 0.5.401 (typing lag): the first drop of each thread, built once per pass, so a card's quote is a lookup, not a scan of
+    /// the whole chat per card. Same answer as the scan: the first drop in order wins.
+    static func quoteIndex(_ items: [Item]) -> [String: Item] {
+        var drops: [String: Item] = [:]
+        for item in items where item.kind == "drop" && drops[item.threadId] == nil { drops[item.threadId] = item }
+        return drops
+    }
+    static func quote(for item: Item, drops: [String: Item], calendar: Calendar = .current) -> (who: String, words: String)? {
+        guard item.kind == "followup" || item.kind == "ping", let drop = drops[item.threadId] else { return nil }
         return ("You, " + timeLabel(drop.createdAt, calendar: calendar), drop.line)
     }
 
@@ -942,7 +966,10 @@ final class DropItStore: ObservableObject {
     /// The line under the composer: why something did not go. Cleared by the next change.
     @Published var line: String?
     /// Ordinary chat words survive navigation into a separate Prep composer.
-    @Published var composerDraft = ""
+    /// 0.5.401 (typing lag): not published. The chat pane copies its words here on every keystroke; publishing re-ran every
+    /// view that observes this store (the whole chat, a second time per key, and the rail marks). Every reader takes it once
+    /// (the chat's onAppear, Prep open) and no view body reads it, so nothing needs the change event.
+    var composerDraft = ""
     /// The line on one chat item (why its Undo or Move did not go), by thread.
     @Published var itemLines: [String: String] = [:]
     /// History.

@@ -288,7 +288,11 @@ struct DropItChatPane: View {
     }
 
     private var thread: some View {
-        VStack(spacing: 0) {
+        // 0.5.401 (typing lag): the chat's items once per pass (chatItems merges, filters and sorts the whole thread on every
+        // read), and each thread's first drop once per pass for the cards' quotes (a lookup, not a scan per card).
+        let items = store.chatItems
+        let drops = DropIt.quoteIndex(store.items)
+        return VStack(spacing: 0) {
             GeometryReader { viewport in
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -313,14 +317,14 @@ struct DropItChatPane: View {
                                     }
                                 }
                             }
-                            if store.loaded && store.chatItems.isEmpty && !store.threadHistoryLoading {
+                            if store.loaded && items.isEmpty && !store.threadHistoryLoading {
                                 Text(DropIt.chatEmpty).font(COSType.body(13)).foregroundStyle(TodayInk.grey)
                                     .frame(maxWidth: .infinity).padding(.top, 40)
                             } else if !store.loaded, let line = store.line {
                                 Text(line).font(COSType.body(13)).foregroundStyle(TodayInk.grey).frame(maxWidth: .infinity).padding(.top, 40)
                             }
-                            ForEach(DropIt.rows(store.chatItems, firstNew: store.newMark?.first, newCount: store.newMark?.count ?? 0, now: now)) { row in
-                                rowView(row)
+                            ForEach(DropIt.rows(items, firstNew: store.newMark?.first, newCount: store.newMark?.count ?? 0, now: now)) { row in
+                                rowView(row, drops: drops)
                             }
                             Color.clear.frame(height: 1).id("drop-it-bottom")
                                 .background(GeometryReader { bottom in
@@ -335,7 +339,7 @@ struct DropItChatPane: View {
                     .onPreferenceChange(DropItBottomPreference.self) { bottom in
                         if positioned { followsLatest = bottom <= viewport.size.height + 50 }
                     }
-                    .onChange(of: store.chatItems.map { $0.id + $0.line }) { _, _ in
+                    .onChange(of: items.map { $0.id + $0.line }) { _, _ in
                         if !positioned || followsLatest { proxy.scrollTo("drop-it-bottom", anchor: .bottom) }
                         if store.loaded && (!store.historyOn() || store.threadHistoryLoaded) { positioned = true }
                     }
@@ -364,7 +368,7 @@ struct DropItChatPane: View {
     }
 
     @ViewBuilder
-    private func rowView(_ row: DropIt.Row) -> some View {
+    private func rowView(_ row: DropIt.Row, drops: [String: DropIt.Item]) -> some View {
         switch row {
         case .separator(_, let day, let time):
             HStack(spacing: 4) {
@@ -381,7 +385,7 @@ struct DropItChatPane: View {
             .accessibilityElement(children: .combine)
         case .item(let item):
             if item.kind == "thread-chat" || item.kind == "thread-note" { sharedRow(item) }
-            else if item.kind == "ask" { askRows(item) } else if item.fromYou { youBubble(item) } else { cosCard(item) }
+            else if item.kind == "ask" { askRows(item) } else if item.fromYou { youBubble(item) } else { cosCard(item, drops: drops) }
         }
     }
 
@@ -407,7 +411,7 @@ struct DropItChatPane: View {
         .id(item.id)
     }
 
-    private func cosCard(_ item: DropIt.Item) -> some View {
+    private func cosCard(_ item: DropIt.Item, drops: [String: DropIt.Item]) -> some View {
         let glyph = DropIt.glyph(item)
         let buttons = DropIt.buttons(item)
         let busy = store.isBusy(item.threadId)
@@ -415,7 +419,7 @@ struct DropItChatPane: View {
         return HStack(alignment: .bottom, spacing: 10) {
             DropItAvatar(size: 30).padding(.bottom, 18)
             VStack(alignment: .leading, spacing: 8) {
-                if let quote = DropIt.quote(for: item, in: store.items) {
+                if let quote = DropIt.quote(for: item, drops: drops) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(quote.who).font(COSType.body(11.5)).foregroundStyle(TodayInk.sub)
                         Text(quote.words).font(COSType.display(13.5, italic: true)).foregroundStyle(TodayInk.ink).lineLimit(1).truncationMode(.tail)
