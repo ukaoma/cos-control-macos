@@ -154,6 +154,9 @@ struct WebKeyChecks {
         reasonParity(g)
         phoneApprovalsSwitch()
         phoneApprovalsOnGate()
+        phoneApprovalsAlreadyOn()
+        installCarriesPhoneSwitch()
+        onSequenceKeepsEnrolledPhone()
         await activation(anchorRaw: anchorRaw)
         await phoneApprovalsReadinessFlow()
         await phoneApprovalsOff()
@@ -493,6 +496,21 @@ struct WebKeyChecks {
         check(WebKeyAssetsCore.manifest(manifest, sha: WebKeyAssetsCore.hash(manifest), signer: true) == files,
               "immutable manifest", "all and only the five signer paths")
         check(WebKeyAssetsCore.manifest(manifest, sha: signer, signer: true) == nil, "immutable manifest", "changing bytes cannot borrow the signed pin")
+        // 0.5.400: 7.0.51's approval page adds two fonts. Exactly the five (7.0.50) or exactly the seven (7.0.51), nothing else.
+        func signerManifest(_ paths: Set<String>) -> [String: String]? {
+            let rows = Dictionary(uniqueKeysWithValues: paths.map { ($0, control) })
+            let data = json(["v": 1, "algorithm": "sha256", "files": rows])
+            return WebKeyAssetsCore.manifest(data, sha: WebKeyAssetsCore.hash(data), signer: true)
+        }
+        let five = WebKeyAssetsCore.signerPaths, seven = WebKeyAssetsCore.signerPathsWithFonts
+        check(seven == five.union(["/fonts/DMSans.ttf", "/fonts/Fraunces.ttf"]) && signerManifest(seven)?.count == 7,
+              "immutable signer allowlist: fonts", "7.0.51's page: the five files and the two fonts, exactly")
+        check(signerManifest(five)?.count == 5, "immutable signer allowlist: 7.0.50", "a running 7.0.50 (five files) still audits after Control installs first")
+        let mixed: [Set<String>] = [five.union(["/fonts/DMSans.ttf"]), five.union(["/fonts/Fraunces.ttf"]), seven.union(["/fonts/Other.ttf"]),
+                                    seven.subtracting(["/signer.css"]), five.union(["/fonts/Other.ttf"]), five.subtracting(["/signer.js"]),
+                                    ["/fonts/DMSans.ttf", "/fonts/Fraunces.ttf"]]
+        check(mixed.allSatisfy { signerManifest($0) == nil }, "immutable signer allowlist: other sets",
+              "one font, a third font, a missing page file, or fonts alone: refused (never a subset or a mix)")
         files["/extra.js"] = control
         let unexpected = json(["v": 1, "algorithm": "sha256", "files": files])
         check(WebKeyAssetsCore.manifest(unexpected, sha: WebKeyAssetsCore.hash(unexpected), signer: true) == nil,
@@ -688,6 +706,159 @@ struct WebKeyChecks {
               "phone switch waits for work", "an apply is live only with nothing in progress and no running work")
     }
 
+    /// 0.5.400 (X1's signer map and the lead, 2026-11-16 06:50): a failed On rolls back with DELETE /api/web-key/activation, the
+    /// same call Off makes, and the server's disableActivation revokes EVERY enrolled phone key. So On refuses whenever the
+    /// server already holds an accepted activation, is on, or reports any enrolled key (or a key count that is not a whole
+    /// number): then the only grant a failed On can clear is the one that attempt created, and an enrolled phone is never
+    /// revoked by a retry. Bodies as 7.0.50's GET /api/web-key/status returns them (server/routes/web-key.ts: activeKeys while
+    /// on; activationAccepted from the activation status in both branches). One body per branch, so a mutant names its branch.
+    static func phoneApprovalsAlreadyOn() {
+        let amy = PhoneApprovalsSwitch.Phone(name: "amy-iphone", ipv4: "100.64.0.11")
+        let name = "example-mac.tail00000a.ts.net"
+        func body(_ text: String) -> [String: Any] { obj(Data(text.utf8)) }
+        func ready(_ text: String) -> PhoneApprovalsReadiness? { PhoneApprovalsReadiness.read(status: 200, body: body(text)) }
+        let bind = #""signerBind":{"scope":"tailnet","addresses":["100.64.0.10"],"reason":null,"listening":true}"#
+        func status(_ extra: String) -> String {
+            #"{"ok":true,"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,\#(bind),"certDisclosure":{"issued":true,"publicName":"\#(name)"}\#(extra)}"#
+        }
+        func refusedBoth(_ text: String) -> Bool {
+            PhoneApprovalsCore.onRefusal(status: 200, body: body(text), disclosedName: nil) != nil
+                && PhoneApprovalsCore.onRefusal(status: 200, body: body(text), disclosedName: name) != nil
+                && PhoneApprovalsSwitch.request(on: true, phone: amy, readiness: ready(text), disclosedName: name) == nil
+                && ready(text)?.canTurnOn == false
+        }
+        // Control: off, nothing accepted, no keys. On may go ahead (as before), so the refusals below are not blanket.
+        let off = status(#","enabled":false,"activationAccepted":false"#)
+        check(PhoneApprovalsCore.onRefusal(status: 200, body: body(off), disclosedName: nil) == nil
+              && PhoneApprovalsSwitch.request(on: true, phone: amy, readiness: ready(off), disclosedName: name) == ["on", amy.ipv4]
+              && PhoneApprovalsCore.onRefusal(status: 200, body: body(status(#","enabled":false,"activationAccepted":false,"activeKeys":0"#)), disclosedName: nil) == nil,
+              "phone on while on: control", "a server that is off, with no grant and no keys, still takes On")
+        check(refusedBoth(status(#","enabled":false,"activationAccepted":true"#)),
+              "phone on while on: accepted", "an accepted activation (on, or on with no phone yet) refuses On, so a failed retry cannot clear it")
+        check(refusedBoth(status(#","enabled":true,"activationAccepted":false,"activeKeys":0"#)),
+              "phone on while on: enabled", "a server that reports phone approvals enabled refuses On")
+        check(refusedBoth(status(#","enabled":false,"activationAccepted":false,"activeKeys":2"#)),
+              "phone on while on: enrolled keys", "any enrolled phone key refuses On: a failed On's rollback would revoke it")
+        check(refusedBoth(status(#","enabled":false,"activationAccepted":false,"activeKeys":true"#))
+              && refusedBoth(status(#","enabled":false,"activationAccepted":false,"activeKeys":1.5"#))
+              && refusedBoth(status(#","enabled":false,"activationAccepted":false,"activeKeys":"1""#))
+              && refusedBoth(status(#","enabled":false,"activationAccepted":false,"activeKeys":-1"#)),
+              "phone on while on: malformed keys", "a key count that is not a whole number refuses On (fails closed)")
+        check(refusedBoth(status(#","enabled":false"#)) && refusedBoth(status(#","enabled":false,"activationAccepted":"false""#))
+              && refusedBoth(status(#","enabled":false,"activationAccepted":null"#)),
+              "phone on while on: missing grant", "an answer that does not say whether a grant exists (missing, null, a string) refuses On, never reads as none")
+        check(PhoneApprovalsCore.change(["off"]) == .off, "phone on while on: off allowed", "Off is still a valid change")
+        // The app and the helper hold one rule (two copies, the app and the helper are separate binaries).
+        let bodies = [off, status(#","enabled":false,"activationAccepted":true"#), status(#","enabled":true,"activationAccepted":false,"activeKeys":0"#),
+                      status(#","enabled":false,"activationAccepted":false,"activeKeys":2"#), status(#","enabled":false,"activationAccepted":false,"activeKeys":0"#),
+                      status(#","activeKeys":true"#), status(#","activeKeys":1.5"#), status(#","activeKeys":"1""#), status(#","activeKeys":-1"#), status("")]
+        check(bodies.allSatisfy { PhoneApprovalsReadiness.alreadyOn(body($0)) == (PhoneApprovalsCore.alreadyOnRefusal(body($0)) != nil) },
+              "phone on while on: app and helper agree", "the app offers On exactly when the helper's already-on rule lets it through")
+    }
+
+    /// 0.5.400 (X1's contract 1c): the On sequence itself (PhoneApprovalsOnCore.run, what set-phone-approvals on runs with the
+    /// real requests), driven against a fake server that revokes every key on DELETE, as 7.0.50's disableActivation does.
+    static func onSequenceKeepsEnrolledPhone() {
+        let name = "example-mac.tail00000a.ts.net"
+        let bind = #""signerBind":{"scope":"tailnet","addresses":["100.64.0.10"],"reason":null,"listening":true}"#
+        final class FakeServer {
+            var accepted: Bool, keys: Int, posts = 0, deletes = 0, revoked = 0
+            init(accepted: Bool, keys: Int) { self.accepted = accepted; self.keys = keys }
+            func post() { posts += 1; accepted = true }
+            func delete() -> Bool { deletes += 1; revoked += keys; keys = 0; accepted = false; return true }
+        }
+        struct ApplyFailed: Error {}
+        func body(_ server: FakeServer) -> [String: Any] {
+            obj(Data(#"{"ok":true,"enabled":\#(server.accepted),"activationAccepted":\#(server.accepted),"activeKeys":\#(server.keys),"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,\#(bind),"certDisclosure":{"issued":true,"publicName":"\#(name)"}}"#.utf8))
+        }
+        // His Duo is enrolled; an On (a device change, a "repair") that would fail at the restart.
+        let duo = FakeServer(accepted: true, keys: 1)
+        var refused: PhoneApprovalsOnCore.Refused?
+        do {
+            try PhoneApprovalsOnCore.run(status: 200, body: body(duo), disclosedName: name, attempt: { duo.post() }, apply: { () throws -> Void in throw ApplyFailed() }, clear: { duo.delete() })
+        } catch let error as PhoneApprovalsOnCore.Refused { refused = error } catch {}
+        check(refused?.message == PhoneApprovalsCore.alreadyOn && duo.posts == 0 && duo.deletes == 0 && duo.revoked == 0 && duo.keys == 1,
+              "failed On never revokes an enrolled phone", "with a phone enrolled, On writes nothing: no POST, no DELETE, the key stays")
+        // First time, nothing enrolled: a failure after the POST clears its own permit, once (as before).
+        let fresh = FakeServer(accepted: false, keys: 0)
+        var applyFailed = false
+        do {
+            try PhoneApprovalsOnCore.run(status: 200, body: body(fresh), disclosedName: name, attempt: { fresh.post() }, apply: { () throws -> Void in throw ApplyFailed() }, clear: { fresh.delete() })
+        } catch is ApplyFailed { applyFailed = true } catch {}
+        check(applyFailed && fresh.posts == 1 && fresh.deletes == 1 && !fresh.accepted && fresh.revoked == 0,
+              "failed first On clears its permit", "a first On that fails after its POST clears the permit it created, and only that")
+        let ok = FakeServer(accepted: false, keys: 0)
+        _ = try? PhoneApprovalsOnCore.run(status: 200, body: body(ok), disclosedName: name, attempt: { ok.post() }, apply: { }, clear: { ok.delete() })
+        check(ok.posts == 1 && ok.deletes == 0 && ok.accepted, "On that succeeds clears nothing", "a successful On keeps its grant")
+        // X1: a status read that failed refuses On, whatever the reason: no answer, a non-200, no JSON body, or a body that does
+        // not say whether a grant exists. Never read as "no keys": nothing is posted and nothing is cleared.
+        let unread = FakeServer(accepted: false, keys: 0)
+        var noGrant = body(unread); noGrant.removeValue(forKey: "activationAccepted")
+        let reads: [(Int?, [String: Any]?)] = [(nil, nil), (503, body(unread)), (401, body(unread)), (200, nil), (200, noGrant)]
+        var allRefused = true
+        for (code, answer) in reads {
+            do {
+                try PhoneApprovalsOnCore.run(status: code, body: answer, disclosedName: name, attempt: { unread.post() }, apply: { }, clear: { unread.delete() })
+                allRefused = false
+            } catch is PhoneApprovalsOnCore.Refused {} catch { allRefused = false }
+        }
+        check(allRefused && unread.posts == 0 && unread.deletes == 0, "failed status read refuses On",
+              "no answer, a non-200, no JSON body or no activationAccepted: On posts nothing and clears nothing")
+    }
+
+    /// 0.5.400: an install, update, repair or rollback carries the phone approvals switch from the prior runtime or the running
+    /// LaunchAgent, never from the helper's process environment (ProviderEnvironmentCore.carried, the merge
+    /// captureProviderEnvironment returns). A stray COS_WEB_KEY_AUTHORITY=0 would otherwise write Off without the DELETE, and the
+    /// server's reconcileOffAtBoot would revoke every enrolled key at boot. Other carried keys keep their old precedence.
+    static func installCarriesPhoneSwitch() {
+        let authority = PhoneApprovalsCore.authorityKey, devices = PhoneApprovalsCore.devicesKey
+        let keys: Set<String> = [authority, devices, "COS_VIDEO_UPLOAD_V2"]
+        let prior = [authority: "1", devices: "100.64.0.11", "COS_VIDEO_UPLOAD_V2": "0"]
+        let stray = [authority: "0", devices: "100.64.0.99", "COS_VIDEO_UPLOAD_V2": "1"]
+        let carried = ProviderEnvironmentCore.carried(keys: keys, prior: prior, launchAgent: nil, process: stray)
+        check(carried[authority] == "1", "install carries phone switch: authority",
+              "an install run with COS_WEB_KEY_AUTHORITY=0 in its environment keeps the running value (no Off without the DELETE)")
+        check(carried[devices] == "100.64.0.11", "install carries phone switch: devices",
+              "an install run with another COS_WEB_KEY_DEVICES in its environment keeps the enrolled phone's address")
+        check(carried["COS_VIDEO_UPLOAD_V2"] == "1", "install carries phone switch: other keys", "every other carried key still takes the process value, as before")
+        let fresh = ProviderEnvironmentCore.carried(keys: keys, prior: [:], launchAgent: nil, process: [authority: "1", devices: "100.64.0.11"])
+        check(fresh[authority] == nil && fresh[devices] == nil, "install carries phone switch: fresh", "a fresh install cannot turn phone approvals on from its environment")
+        let adopted = ProviderEnvironmentCore.carried(keys: keys, prior: ["COS_VIDEO_UPLOAD_V2": "0"], launchAgent: [authority: "1", devices: "100.64.0.11"], process: stray)
+        check(adopted[authority] == "1" && adopted[devices] == "100.64.0.11", "install carries phone switch: adoption",
+              "with no saved value (a server COS did not install), the running LaunchAgent's switch is carried, never the environment's")
+        // X1 (2b): a running switch that differs from the saved one refuses the install before anything is written.
+        let refusal = ProviderEnvironmentCore.mismatchMessage
+        check(ProviderEnvironmentCore.switchMismatch(prior: prior, launchAgent: [authority: "0", devices: "100.64.0.11"]) == refusal,
+              "install refuses a changed phone switch: authority", "the running authority flag differs from the saved one: no install")
+        check(ProviderEnvironmentCore.switchMismatch(prior: prior, launchAgent: [authority: "1", devices: "100.64.0.99"]) == refusal,
+              "install refuses a changed phone switch: devices", "the running phone address differs from the saved one: no install")
+        check(ProviderEnvironmentCore.switchMismatch(prior: prior, launchAgent: [authority: "1", devices: "100.64.0.11"]) == nil
+              && ProviderEnvironmentCore.switchMismatch(prior: prior, launchAgent: nil) == nil
+              && ProviderEnvironmentCore.switchMismatch(prior: prior, launchAgent: ["COS_VIDEO_UPLOAD_V2": "1"]) == nil
+              && ProviderEnvironmentCore.switchMismatch(prior: ["COS_VIDEO_UPLOAD_V2": "0"], launchAgent: [authority: "1"]) == nil
+              && !refusal.contains("100.64.") && !refusal.contains("\u{2014}"),
+              "install refuses a changed phone switch: agree", "equal values, no LaunchAgent, or nothing saved go ahead; the message names no value")
+        check(ProviderEnvironmentCore.switchOnly == [authority, devices], "install carries phone switch: the set", "exactly the two switch keys")
+        // A switch key the saved runtime or the running LaunchAgent has is never dropped: the server reads a missing
+        // COS_WEB_KEY_AUTHORITY as off (readSwitch default false), and reconcileOffAtBoot then revokes every enrolled key.
+        let sources: [([String: String], [String: String]?)] = [(prior, nil), ([:], [authority: "1", devices: "100.64.0.11"]),
+                                                                 (prior, [authority: "1", devices: "100.64.0.11"]), ([authority: "1"], [devices: "100.64.0.11"])]
+        check(sources.allSatisfy { saved, running in
+                  let out = ProviderEnvironmentCore.carried(keys: keys, prior: saved, launchAgent: running, process: [:])
+                  return ProviderEnvironmentCore.switchOnly.allSatisfy { key in (saved[key] == nil && running?[key] == nil) || out[key] != nil }
+              }, "install carries phone switch: never dropped", "every switch value the saved runtime or the LaunchAgent supplies is carried")
+        // X1: an EMPTY value reads as off on the server (readSwitch), so carried never turns a 1 into "" or missing, from either
+        // side, and a running "" against a saved value refuses the install.
+        let emptied = [ProviderEnvironmentCore.carried(keys: keys, prior: prior, launchAgent: [authority: "", devices: ""], process: [authority: "", devices: ""]),
+                       ProviderEnvironmentCore.carried(keys: keys, prior: [:], launchAgent: [authority: "1", devices: "100.64.0.11"], process: [authority: "", devices: ""]),
+                       ProviderEnvironmentCore.carried(keys: keys, prior: [authority: "1", devices: "100.64.0.11"], launchAgent: nil, process: [authority: ""])]
+        check(emptied.allSatisfy { $0[authority] == "1" && $0[devices] == "100.64.0.11" }, "install carries phone switch: never emptied",
+              "a 1 from the saved runtime or the LaunchAgent is never carried as an empty or missing value")
+        check(ProviderEnvironmentCore.switchMismatch(prior: prior, launchAgent: [authority: "", devices: "100.64.0.11"]) == refusal
+              && ProviderEnvironmentCore.switchMismatch(prior: prior, launchAgent: [authority: "1", devices: ""]) == refusal,
+              "install refuses a changed phone switch: empty", "a running empty value against a saved one refuses the install")
+    }
+
     /// PA-C (2026-11-15): the reviewed return of On. Executes every gate the app and the helper go through, against status
     /// bodies parsed from JSON as the helper hands them over: the server's proof (PhoneApprovalsReadiness), what the app sends
     /// (request, the only argument source of ControllerModel.setPhoneApprovals), what the helper applies (change, then onRefusal
@@ -698,9 +869,9 @@ struct WebKeyChecks {
         func body(_ text: String) -> [String: Any] { obj(Data(text.utf8)) }
         func ready(_ text: String) -> PhoneApprovalsReadiness? { PhoneApprovalsReadiness.read(status: 200, body: body(text)) }
         let bind = #""signerBind":{"scope":"tailnet","addresses":["100.64.0.10"],"reason":null,"listening":false}"#
-        let firstText = #"{"ok":true,"enabled":false,"mode":"off","activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,\#(bind),"certDisclosure":{"issued":false,"publicName":"\#(name)"}}"#
-        let issuedText = #"{"ok":true,"enabled":false,"mode":"off","activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,\#(bind),"certDisclosure":{"issued":true,"publicName":"\#(name)"}}"#
-        let issuedNoNameText = #"{"ok":true,"enabled":false,"mode":"off","activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,\#(bind),"certDisclosure":{"issued":true,"publicName":null}}"#
+        let firstText = #"{"ok":true,"enabled":false,"mode":"off","activationAccepted":false,"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,\#(bind),"certDisclosure":{"issued":false,"publicName":"\#(name)"}}"#
+        let issuedText = #"{"ok":true,"enabled":false,"mode":"off","activationAccepted":false,"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,\#(bind),"certDisclosure":{"issued":true,"publicName":"\#(name)"}}"#
+        let issuedNoNameText = #"{"ok":true,"enabled":false,"mode":"off","activationAccepted":false,"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,\#(bind),"certDisclosure":{"issued":true,"publicName":null}}"#
         let first = ready(firstText), issued = ready(issuedText)
         var oldUnsigned = body(firstText); oldUnsigned.removeValue(forKey:"activationProtocol")
         var malformedEpoch = body(firstText); malformedEpoch["activationEpoch"] = true
@@ -713,27 +884,27 @@ struct WebKeyChecks {
               "a server with the fix and a tailnet-only bind can turn on; a first certificate needs the disclosure")
         let unfixed: [String] = [
             #"{"enabled":false,"mode":"off"}"#,                                                                       // an older server
-            #"{"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":0,\#(bind),"certDisclosure":{"issued":true,"publicName":"\#(name)"}}"#,                                // below the fix
-            #"{"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":true,\#(bind),"certDisclosure":{"issued":true,"publicName":"\#(name)"}}"#,                             // a boolean
-            #"{"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1.5,\#(bind),"certDisclosure":{"issued":true,"publicName":"\#(name)"}}"#,                              // a fraction
-            #"{"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":"1",\#(bind),"certDisclosure":{"issued":true,"publicName":"\#(name)"}}"#,                              // a string
-            #"{"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,"signerBind":{"scope":"all","addresses":[]},"certDisclosure":{"issued":true,"publicName":"\#(name)"}}"#,   // every interface
-            #"{"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,"signerBind":{"scope":"none","addresses":[],"reason":"no_tailnet_address"},"certDisclosure":{"issued":true,"publicName":"\#(name)"}}"#,
-            #"{"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,"signerBind":{"scope":"Tailnet"},"certDisclosure":{"issued":true,"publicName":"\#(name)"}}"#,      // not the exact word
-            #"{"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,"certDisclosure":{"issued":true,"publicName":"\#(name)"}}"#,                                       // no bind
+            #"{"activationAccepted":false,"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":0,\#(bind),"certDisclosure":{"issued":true,"publicName":"\#(name)"}}"#,                                // below the fix
+            #"{"activationAccepted":false,"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":true,\#(bind),"certDisclosure":{"issued":true,"publicName":"\#(name)"}}"#,                             // a boolean
+            #"{"activationAccepted":false,"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1.5,\#(bind),"certDisclosure":{"issued":true,"publicName":"\#(name)"}}"#,                              // a fraction
+            #"{"activationAccepted":false,"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":"1",\#(bind),"certDisclosure":{"issued":true,"publicName":"\#(name)"}}"#,                              // a string
+            #"{"activationAccepted":false,"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,"signerBind":{"scope":"all","addresses":[]},"certDisclosure":{"issued":true,"publicName":"\#(name)"}}"#,   // every interface
+            #"{"activationAccepted":false,"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,"signerBind":{"scope":"none","addresses":[],"reason":"no_tailnet_address"},"certDisclosure":{"issued":true,"publicName":"\#(name)"}}"#,
+            #"{"activationAccepted":false,"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,"signerBind":{"scope":"Tailnet"},"certDisclosure":{"issued":true,"publicName":"\#(name)"}}"#,      // not the exact word
+            #"{"activationAccepted":false,"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,"certDisclosure":{"issued":true,"publicName":"\#(name)"}}"#,                                       // no bind
         ]
         check(unfixed.allSatisfy { ready($0)?.canTurnOn == false } && unfixed.allSatisfy { !PhoneApprovalsSwitch.canStart(ready($0)) }
-              && ready(#"{"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":2,\#(bind),"certDisclosure":{"issued":true,"publicName":"\#(name)"}}"#)?.canTurnOn == true
+              && ready(#"{"activationAccepted":false,"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":2,\#(bind),"certDisclosure":{"issued":true,"publicName":"\#(name)"}}"#)?.canTurnOn == true
               && PhoneApprovalsReadiness.read(status: 404, body: [:]) == nil && !PhoneApprovalsSwitch.canStart(nil),
               "phone on needs the server fix", "no fix, a malformed version, any bind but tailnet, or no answer cannot turn on")
         // The disclosure: needed unless the server says plainly it already asked; it must name a real ts.net name.
-        let noName = [#"{"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,\#(bind),"certDisclosure":{"issued":false,"publicName":null}}"#,
-                      #"{"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,\#(bind),"certDisclosure":{"issued":false,"publicName":"Example-Mac.tail00000a.ts.net"}}"#,
-                      #"{"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,\#(bind),"certDisclosure":{"issued":false,"publicName":"example-mac.ts.net"}}"#,
-                      #"{"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,\#(bind),"certDisclosure":{"issued":false,"publicName":"example mac.tail00000a.ts.net"}}"#,
-                      #"{"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,\#(bind),"certDisclosure":{"issued":false,"publicName":"example-mac.evil.example.com"}}"#,
-                      #"{"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,\#(bind),"certDisclosure":{"issued":"true","publicName":null}}"#,
-                      #"{"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,\#(bind)}"#]
+        let noName = [#"{"activationAccepted":false,"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,\#(bind),"certDisclosure":{"issued":false,"publicName":null}}"#,
+                      #"{"activationAccepted":false,"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,\#(bind),"certDisclosure":{"issued":false,"publicName":"Example-Mac.tail00000a.ts.net"}}"#,
+                      #"{"activationAccepted":false,"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,\#(bind),"certDisclosure":{"issued":false,"publicName":"example-mac.ts.net"}}"#,
+                      #"{"activationAccepted":false,"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,\#(bind),"certDisclosure":{"issued":false,"publicName":"example mac.tail00000a.ts.net"}}"#,
+                      #"{"activationAccepted":false,"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,\#(bind),"certDisclosure":{"issued":false,"publicName":"example-mac.evil.example.com"}}"#,
+                      #"{"activationAccepted":false,"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,\#(bind),"certDisclosure":{"issued":"true","publicName":null}}"#,
+                      #"{"activationAccepted":false,"activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion":1,\#(bind)}"#]
         check(noName.allSatisfy { ready($0)?.canTurnOn == false && ready($0)?.needsDisclosure == true }, "phone on disclosure",
               "before a first certificate, on is offered only when the exact public name is known and well formed")
         // The lead (2026-11-15): a null public name refuses On in every case, even when a certificate was already asked for.
@@ -893,7 +1064,7 @@ struct WebKeyChecks {
         state.now = { Date(timeIntervalSince1970: TimeInterval(clock)) }
         state.runHelper = { args, body in await fake.run(args, body) }
         fake.anchorListeners = WebKeyHelperCore.anchorListeners(servicePID: 42, owners: [3141:[42],3143:[42]], underService: { $0 == 42 }, stable: true)
-        var status: [String: Any] = ["activationProtocol": WebKeyActivationStatement.version, "activationEpoch": 4,
+        var status: [String: Any] = ["activationAccepted": false, "activationProtocol": WebKeyActivationStatement.version, "activationEpoch": 4,
             "signerBindFixVersion": 1, "signerBind": ["scope":"tailnet"], "certDisclosure":["issued":true,"publicName":name],
             "anchorRegistered":true,"anchorMature":true,"aud":WebKeyProtocol.aud(anchorDER: soft.publicKeyDER, rpId:name)]
         fake.answers["status"] = (200,status); fake.answers["activation-challenge"] = (200,["ok":true,"statement":statement.encoded])
@@ -931,7 +1102,7 @@ struct WebKeyChecks {
         state.runHelper = { args, body in await fake.run(args, body) }
         state.secure = MemoryStore(); state.stateDirectory = scratchDir("readiness")
         let name = "example-mac.tail00000a.ts.net"
-        fake.answers["status"] = (200, ["ok": true, "enabled": false, "mode": "off", "activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion": 1,
+        fake.answers["status"] = (200, ["ok": true, "enabled": false, "mode": "off", "activationAccepted": false, "activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion": 1,
                                         "signerBind": ["scope": "tailnet", "addresses": ["100.64.0.10"], "reason": NSNull(), "listening": false],
                                         "certDisclosure": ["issued": false, "publicName": name]])
         await state.refresh()

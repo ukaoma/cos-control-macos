@@ -320,10 +320,10 @@ need(no_constant and "UserDefaults" not in switch_src and "UserDefaults" not in 
 need('static let requiredFixVersion: Int64 = 1' in readiness_src and 'static let tailnetScope = "tailnet"' in readiness_src
      and 'WebKeyServerMode.int(body["signerBindFixVersion"])' in readiness_src
      and 'var bindFixed: Bool { (fixVersion ?? 0) >= Self.requiredFixVersion && bindScope == Self.tailnetScope }' in readiness_src
-     and 'var canTurnOn: Bool { bindFixed && publicName != nil && activationProtocol == WebKeyActivationStatement.version && activationEpoch != nil }' in readiness_src
+     and 'var canTurnOn: Bool { bindFixed && publicName != nil && activationProtocol == WebKeyActivationStatement.version && activationEpoch != nil && !onAlready }' in readiness_src
      and 'certIssued: cert?["issued"] as? Bool == true' in readiness_src,
      "phone on needs the server fix", "the readiness reads the fix version strictly, the exact scope word, and needs the public name")
-need('var canTurnOn: Bool { bindFixed && publicName != nil && activationProtocol == WebKeyActivationStatement.version && activationEpoch != nil }' in readiness_src, "phone on needs the public name", "the app never offers On without the exact public name")
+need('var canTurnOn: Bool { bindFixed && publicName != nil && activationProtocol == WebKeyActivationStatement.version && activationEpoch != nil && !onAlready }' in readiness_src, "phone on needs the public name", "the app never offers On without the exact public name")
 # The app's gates: mount (turn-on only with shown, Off whatever the server says), toggle, the one sender.
 need("if on || pendingOff { return true }" in mounted_fn
      and "return rowDrawn && shown(serverVersion: serverVersion, readiness: readiness)" in mounted_fn
@@ -346,11 +346,18 @@ need(refresh_body.count("let readiness = PhoneApprovalsReadiness.read(status: st
 # The helper is the real gate: On reads the server's status itself, before the server floor and before anything is written.
 need(set_fn0.find("if change != .off {") > set_fn0.find("PhoneApprovalsCore.change(arguments)") >= 0
      and set_fn0.count('request("/api/web-key/status", token: token, timeout: 10, refuseRedirects: true)') == 1
-     and set_fn0.count("PhoneApprovalsCore.onRefusal(status: status?.status, body: status?.body,") == 1
-     and set_fn0.count("disclosedName: name)") == 1
-     and 0 <= set_fn0.find("PhoneApprovalsCore.onRefusal(") < set_fn0.find("PhoneApprovalsCore.environment(change)")
-     and 0 <= set_fn0.find("throw HelperError.message(refusal)") < set_fn0.find("PhoneApprovalsCore.environment(change)")
-     and helpers_all.count("PhoneApprovalsCore.onRefusal(") == 1,
+     # 0.5.400: the status read is kept and decided inside PhoneApprovalsOnCore.run, before its POST and apply; the applying
+     # closures (applyChange, the POST) only run from inside that call, and the refusal is rethrown as the helper's message.
+     and set_fn0.count("onStatus = (status?.status, status?.body)") == 1 and set_fn0.count("onName = name") == 1
+     and set_fn0.find("onStatus = (status?.status, status?.body)") < set_fn0.find("} else {")
+     and set_fn0.count("try PhoneApprovalsOnCore.run(status: onStatus?.status, body: onStatus?.body, disclosedName: onName") == 1
+     and set_fn0.count("throw HelperError.message(refused.message)") == 1
+     and set_fn0.count("try applyChange()") == 1
+     # nothing is written before the status read (PC-36): no apply call, POST or DELETE comes earlier in the function
+     and 0 <= set_fn0.find('request("/api/web-key/status"') < min([i for i in (set_fn0.find("applyInPlaceProviderEnvironment("), set_fn0.find("applyManagedProviderEnvironment("),
+                                                                          set_fn0.find('method: "POST"'), set_fn0.find('method: "DELETE"')) if i >= 0] or [len(set_fn0)]) and set_fn0.count("guard let activationBody, let onName else { try applyChange(); return }") == 1
+     and helpers_all.count("PhoneApprovalsCore.onRefusal(") == 1
+     and 0 <= body_of(helpers_all, helpers_all.index("enum PhoneApprovalsOnCore")).find("PhoneApprovalsCore.onRefusal(status: status, body: body, disclosedName: disclosedName)"),
      "phone on helper gate", "set-phone-approvals on reads the server's status and refuses before anything is written; off skips it")
 refusal_fn = body_of(core_pa, core_pa.index("static func onRefusal(status: Int?, body: [String: Any]?, disclosedName: String?) -> String?"))
 need("guard let fix = integer(body[\"signerBindFixVersion\"]), fix >= requiredFixVersion else { return needsFix }" in refusal_fn
@@ -544,7 +551,7 @@ need('ready.publicName == disclosedName,' in activation_sign and 'status.body["a
      and 'status.body["anchorRegistered"] as? Bool == true' in activation_sign and 'try await checkServer() == epoch' in activation_sign
      and 'anchor.sign(statement.bytes, reason: statement.reason)' in activation_sign,
      "activation owner facts", "registered mature local anchor and immutable disclosure are checked across fresh Touch ID")
-need('try PhoneApprovalsActivationCore.run(attempt:' in set_fn and '}, apply: applyChange, clear: {' in set_fn
+need('try PhoneApprovalsOnCore.run(status: onStatus?.status, body: onStatus?.body, disclosedName: onName, attempt: {' in set_fn and '}, apply: applyChange, clear: {' in set_fn
      and 'method: "DELETE"' in set_fn[set_fn.index('}, apply: applyChange, clear: {'):]
      and 'phoneApprovalsOffRequiresClear' in set_fn and 'PhoneApprovalsActivationCore.offCleared(' in helper,
      "activation helper transaction", "uncertain acceptance is cleaned up and new-server Off needs durable removal")
@@ -552,6 +559,56 @@ need('try PhoneApprovalsActivationCore.run(attempt:' in set_fn and '}, apply: ap
 need('emitResult: !(change == .off && phoneApprovalsOffRequiresClear && stoppedCompatibleManagedServer)' in set_fn
      and 'if emitResult { emit(ok: true, message: message, details: statusDetails()) }' in helper,
      "activation stopped off response", "stopped-server off intent has one honest unconfirmed result, never a saved-success JSON followed by error")
+
+# 0.5.400 (X1's signer map, lead 2026-11-16 06:50). On refuses BEFORE it posts the activation, so a failed On's rollback DELETE
+# (which revokes every key) can only ever clear this attempt's own grant; the refusal is the already-on rule.
+set_fn = body_of(helper, helper.index("private func setPhoneApprovals(_ arguments: [String]) throws"))
+on_core = body_of(pairing, pairing.index("enum PhoneApprovalsOnCore"))
+# X1 (2026-11-16): the already-on rule runs after the fix, bind and name checks (an older server keeps its own refusal) and
+# before the disclosure decides On; an answer without activationAccepted refuses (never "no grant"), in the helper and the app.
+on_refusal = body_of(pairing, pairing.index("static func onRefusal("))
+already_fn = body_of(pairing, pairing.index("static func alreadyOnRefusal("))
+app_already = body_of(core, core.index("static func alreadyOn(_ body: [String: Any]) -> Bool"))
+need(0 <= on_refusal.find("else { return nameUnknown }") < on_refusal.find("if let refusal = alreadyOnRefusal(body) { return refusal }") < on_refusal.find("if let disclosedName")
+     and already_fn.count('guard let accepted = body["activationAccepted"] as? Bool else { return notReady }') == 1
+     and app_already.count('guard let accepted = body["activationAccepted"] as? Bool else { return true }') == 1,
+     "phone on while on: order", "fix, bind and name first; then already on (a missing grant refuses); then the disclosure")
+# X1 (4): the two places that say a phone must be enrolled again stay word for word.
+need('static let alreadyOn = "Phone approvals are already on. To use another phone, turn them off first. That removes the phone enrolled now."' in pairing
+     and 'static let confirmOffMessage = "Every enrolled phone is removed now and stops approving at once. If you turn this on again, enroll each phone again with Touch ID.' in core,
+     "phone re-enroll copy", "the already-on refusal and Off's confirmation both say the enrolled phone is removed")
+need(set_fn.count("try PhoneApprovalsOnCore.run(status: onStatus?.status, body: onStatus?.body, disclosedName: onName, attempt: {") == 1
+     and "PhoneApprovalsActivationCore.run(" not in set_fn and "PhoneApprovalsCore.onRefusal(" not in set_fn
+     and 0 <= set_fn.find('request("/api/web-key/status"') < set_fn.find('"/api/web-key/activation", method: "POST"')
+     and 0 <= on_core.find("PhoneApprovalsCore.onRefusal(") < on_core.find("PhoneApprovalsActivationCore.run(")
+     and body_of(pairing, pairing.index("static func onRefusal(")).count("if let refusal = alreadyOnRefusal(body) { return refusal }") == 1
+     and core.count("&& !onAlready }") == 1,
+     "phone on while on: wiring", "On runs through PhoneApprovalsOnCore: the status decides before the activation POST; the app's canTurnOn requires !onAlready")
+# Install, update, repair and rollback carry the phone switch; only set-phone-approvals writes it.
+cap_fn = body_of(helper, helper.index("private func captureProviderEnvironment(previous: RuntimeManifest?) throws"))
+need(cap_fn.count("ProviderEnvironmentCore.carried(") == 1 and "ProcessInfo.processInfo.environment[" not in cap_fn
+     and 0 <= cap_fn.find("ProviderEnvironmentCore.switchMismatch(prior: priorValues, launchAgent: launchAgent)") < cap_fn.find("ProviderEnvironmentCore.carried("),
+     "install carries phone switch: wiring", "captureProviderEnvironment returns the carried merge and reads no key from the process environment itself")
+sends = re.findall(r'"set-phone-approvals"', model)
+need(len(sends) == 3 and helper.count('case "set-phone-approvals":') == 1 and helper.count('"set-phone-approvals"') == 1,
+     "phone switch: one sender", "the helper dispatches set-phone-approvals once; only ControllerModel.setPhoneApprovals (the Settings switch) sends it")
+# X1's contract (2a): nothing but the switch sends a revoking request or writes the switch. Every DELETE of the activation and
+# every revoke-all is inside setPhoneApprovals or its post-restart proof; the carried environment is written at three sites
+# only (install through captureProviderEnvironment, the setting verbs' explicit values, the work folder); rollback and repair
+# restore a stored manifest and never rebuild it.
+require_fn = body_of(helper, helper.index("private func requirePhoneApprovals(_ change: PhoneApprovalsCore.Change) throws"))
+delete_call = '"/api/web-key/activation", method: "DELETE"'
+need(helper.count(delete_call) == set_fn.count(delete_call) + require_fn.count(delete_call) == 3
+     and helper.count('"/api/web-key/revoke-all"') == set_fn.count('"/api/web-key/revoke-all"') == 1
+     and helper.count("phoneApprovalsOffRequiresClear = ") == 2 and helper.count("private var phoneApprovalsOffRequiresClear = false") == 1
+     and set_fn.count("phoneApprovalsOffRequiresClear = ") == 1
+     and helper.count("PhoneApprovalsCore.environment(") == set_fn.count("PhoneApprovalsCore.environment(") + require_fn.count("PhoneApprovalsCore.environment(") == 2
+     and helper.count("candidate.providerEnvironment = provider") == 2
+     and helper.count("providerEnvironment: try captureProviderEnvironment(previous: previous)") == 1,
+     "phone switch: no revoke outside the switch", "only set-phone-approvals revokes or writes the switch; install, update, rollback and repair never do")
+scripts_dir = root / "scripts"
+named = sorted(str(f.relative_to(root)) for f in scripts_dir.rglob("*") if f.is_file() and "set-phone-approvals" in f.read_text(encoding="utf-8", errors="ignore"))
+need(not named, "phone switch: no script", f"no install, update, repair or release script runs set-phone-approvals (found: {named})")
 
 if failed:
     sys.exit(f"web key pins: {len(failed)} failed")

@@ -83,7 +83,7 @@ enum EnrollmentRenderFixture { case empty, request, failure }
     switch served {
     case .off: status = ["enabled": false, "origin": origin]
     case .offReady(let issued):
-        status = ["ok": true, "enabled": false, "mode": "off", "activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion": 1,
+        status = ["ok": true, "enabled": false, "mode": "off", "activationAccepted": false, "activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion": 1,
                   "signerBind": ["scope": "tailnet", "addresses": ["100.64.0.10"], "reason": NSNull(), "listening": false],
                   "certDisclosure": ["issued": issued, "publicName": host]]
     case .on(let tls):

@@ -464,6 +464,21 @@ struct PhoneApprovalsReadiness: Equatable, Sendable {
     let publicName: String?
     var activationProtocol: String? = nil
     var activationEpoch: Int64? = nil
+    /// 0.5.400: the server already holds an accepted activation, is on, or reports an enrolled phone key (alreadyOn). On is not
+    /// offered then: a failed On's rollback (DELETE /api/web-key/activation) would revoke every key.
+    var onAlready: Bool = false
+
+    /// The same rule as PhoneApprovalsCore.alreadyOnRefusal (HelperSources/PairingCore.swift); a check holds both to one answer.
+    static func alreadyOn(_ body: [String: Any]) -> Bool {
+        guard let accepted = body["activationAccepted"] as? Bool else { return true }
+        if accepted { return true }
+        if body["enabled"] as? Bool == true { return true }
+        if let raw = body["activeKeys"] {
+            guard let keys = WebKeyServerMode.int(raw) else { return true }
+            if keys > 0 { return true }
+        }
+        return false
+    }
 
     /// nil for anything but a 200. Every field is read strictly: a boolean is never a version, a fraction never a version.
     static func read(status: Int, body: [String: Any]) -> PhoneApprovalsReadiness? {
@@ -473,7 +488,8 @@ struct PhoneApprovalsReadiness: Equatable, Sendable {
         return PhoneApprovalsReadiness(fixVersion: WebKeyServerMode.int(body["signerBindFixVersion"]), bindScope: bind?["scope"] as? String,
                                        certIssued: cert?["issued"] as? Bool == true,
                                        publicName: (cert?["publicName"] as? String).flatMap(validName),
-                                       activationProtocol: body["activationProtocol"] as? String, activationEpoch: WebKeyServerMode.int(body["activationEpoch"]))
+                                       activationProtocol: body["activationProtocol"] as? String, activationEpoch: WebKeyServerMode.int(body["activationEpoch"]),
+                                       onAlready: alreadyOn(body))
     }
 
     /// The server has the SR-15 fix and its signer binds only this Mac's tailnet address.
@@ -481,7 +497,7 @@ struct PhoneApprovalsReadiness: Equatable, Sendable {
     /// The next On asks for the first certificate, so the person must first agree to the name going public.
     var needsDisclosure: Bool { true }
     /// Turning on can be offered: the bind is fixed and the exact public name is known (the helper refuses a null name too).
-    var canTurnOn: Bool { bindFixed && publicName != nil && activationProtocol == WebKeyActivationStatement.version && activationEpoch != nil }
+    var canTurnOn: Bool { bindFixed && publicName != nil && activationProtocol == WebKeyActivationStatement.version && activationEpoch != nil && !onAlready }
     /// The disclosure was agreed for exactly this name (or none is needed).
     func disclosed(_ agreed: String?) -> Bool { !needsDisclosure || (publicName != nil && agreed == publicName) }
 

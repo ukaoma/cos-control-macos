@@ -400,7 +400,14 @@ enum WebKeyAssetsCore {
         let webSignerManifestSha256: String
     }
     static let resourceName = "web-key-assets.json"
+    /// The approval page's files through server 7.0.50.
     static let signerPaths: Set<String> = ["/index.html", "/signer-proof.js", "/signer-store.js", "/signer.js", "/signer.css"]
+    /// 0.5.400 (X1 and the lead, 2026-11-16): server 7.0.51 serves the approval page in the brand faces Control Web already ships.
+    static let signerPathsWithFonts: Set<String> = signerPaths.union(["/fonts/DMSans.ttf", "/fonts/Fraunces.ttf"])
+    /// A signer manifest lists EXACTLY one of these sets, never a subset or a mix. Both, because Control installs before the
+    /// server (lead 2026-11-16 06:50): 0.5.400 must keep auditing a running 7.0.50 until 7.0.51 replaces it. The pinned manifest
+    /// hash in web-key-assets.json still fixes the exact list for each release.
+    static let signerPathSets: [Set<String>] = [signerPaths, signerPathsWithFonts]
     static let maximumFileBytes = 8 * 1024 * 1024
     static let maximumTreeBytes = 64 * 1024 * 1024
     static func hash(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
@@ -432,7 +439,7 @@ enum WebKeyAssetsCore {
               let rows = body["files"] as? [String: Any], !rows.isEmpty, rows.count <= 2048 else { return nil }
         var result: [String: String] = [:]
         for (path, value) in rows { guard safePath(path), let sha = hex(value) else { return nil }; result[path] = sha }
-        if signer, Set(result.keys) != signerPaths { return nil }
+        if signer, !signerPathSets.contains(Set(result.keys)) { return nil }
         return result
     }
     static func statusMatches(_ status: [String: Any], pins: Pins) -> Bool {
@@ -641,6 +648,58 @@ enum PhoneApprovalsActivationCore {
     }
 }
 
+/// 0.5.400 (X1's contract, 2026-11-16): `set-phone-approvals on` as one ordered sequence the checks drive with a fake server.
+/// The server's own status decides first and nothing is written until it passes (onRefusal, with the already-on rule); then
+/// the signed activation POST and the apply; any failure after the POST clears (PhoneApprovalsActivationCore). Because On
+/// refuses whenever a grant or an enrolled key already exists, a clear can only follow a state that had neither: it removes
+/// only this attempt's own permit, never a phone enrolled before it. No environment or storage access here.
+enum PhoneApprovalsOnCore {
+    struct Refused: Error, Equatable { let message: String }
+    static func run<T>(status: Int?, body: [String: Any]?, disclosedName: String, attempt: () throws -> Void, apply: () throws -> T,
+                       clear: () -> Bool) throws -> T {
+        if let refusal = PhoneApprovalsCore.onRefusal(status: status, body: body, disclosedName: disclosedName) { throw Refused(message: refusal) }
+        return try PhoneApprovalsActivationCore.run(attempt: attempt, apply: apply, clear: clear)
+    }
+}
+
+/// 0.5.400 (X1's signer map, lead 2026-11-16 06:50): what an install, update, repair or rollback carries into the managed
+/// server's environment (captureProviderEnvironment in HelperSources/main.swift). Each carried key comes from the prior runtime,
+/// then the running LaunchAgent, then the helper's own process environment, EXCEPT the phone approvals switch: only
+/// `set-phone-approvals` writes COS_WEB_KEY_AUTHORITY and COS_WEB_KEY_DEVICES, so an install run with either in its environment
+/// carries the running value unchanged. Otherwise a stray COS_WEB_KEY_AUTHORITY=0 would write Off without the DELETE, and at boot
+/// the server's reconcileOffAtBoot would call off() and revoke every enrolled phone key.
+enum ProviderEnvironmentCore {
+    static let switchOnly: Set<String> = [PhoneApprovalsCore.authorityKey, PhoneApprovalsCore.devicesKey]
+
+    static func carried(keys: Set<String>, prior: [String: String], launchAgent: [String: String]?, process: [String: String]) -> [String: String] {
+        var values = prior.filter { keys.contains($0.key) }
+        if let launchAgent {
+            for key in keys {
+                if let value = launchAgent[key], !value.isEmpty { values[key] = value }
+            }
+        }
+        for key in keys where !switchOnly.contains(key) {
+            if let value = process[key], !value.isEmpty { values[key] = value }
+        }
+        return values
+    }
+
+    /// X1's contract (2b): the running LaunchAgent's switch must equal the saved runtime's. A difference means one of them was
+    /// changed outside set-phone-approvals, and an install must not pick between them, so it refuses before writing anything.
+    /// nil when they agree, when the LaunchAgent has no value, or when the saved runtime has none (adopting a server COS did not
+    /// install takes the LaunchAgent's). Never names the values.
+    static func switchMismatch(prior: [String: String], launchAgent: [String: String]?) -> String? {
+        guard let launchAgent else { return nil }
+        for key in switchOnly.sorted() {
+            // An EMPTY running value counts (X1): the server reads "" as off, so a saved value it does not match is a change.
+            guard let saved = prior[key], let running = launchAgent[key] else { continue }
+            if running != saved { return mismatchMessage }
+        }
+        return nil
+    }
+    static let mismatchMessage = "Nothing was installed: the phone approvals setting the server runs with differs from the one COS saved, and your phone is still set up. To fix it, turn phone approvals off and on again in Settings (that removes the enrolled phone; enroll it again after), then try again."
+}
+
 // MARK: - The phone approvals switch (option A, lead 2026-11-11 21:31)
 
 /// `cos-control-helper set-phone-approvals on <tailnet IPv4> | off`: the Settings switch (PK-02) turns phone approvals on
@@ -699,9 +758,28 @@ enum PhoneApprovalsCore {
         let cert = body["certDisclosure"] as? [String: Any]
         let issued = cert?["issued"] as? Bool == true
         guard let name = (cert?["publicName"] as? String).flatMap(validName) else { return nameUnknown }
+        // 0.5.400: after the checks an older or unfixed server answers for itself, before the disclosure decides On.
+        if let refusal = alreadyOnRefusal(body) { return refusal }
         if let disclosedName { return disclosedName == name ? nil : disclosureStale }
         return issued ? nil : disclosureMissing
     }
+    /// 0.5.400 (X1's signer map, lead 2026-11-16 06:50): On only from a server that holds no accepted activation, is not on,
+    /// and reports no enrolled phone key. A failed On rolls back with DELETE /api/web-key/activation, the only clear a 7.0.50
+    /// server has, and its disableActivation revokes EVERY key; refusing here means that rollback can only ever remove the
+    /// grant this attempt created, never a phone enrolled before it. A key count that is present but not a whole number fails
+    /// closed. Off never reads this. PhoneApprovalsReadiness.alreadyOn (Sources/WebKeyCore.swift) must agree (a check).
+    static func alreadyOnRefusal(_ body: [String: Any]) -> String? {
+        // X1 (2026-11-16): an answer that does not say whether a grant exists is never read as "none" (7.0.50 always sends it).
+        guard let accepted = body["activationAccepted"] as? Bool else { return notReady }
+        if accepted { return alreadyOn }
+        if body["enabled"] as? Bool == true { return alreadyOn }
+        if let raw = body["activeKeys"] {
+            guard let keys = integer(raw) else { return alreadyOn }
+            if keys > 0 { return alreadyOn }
+        }
+        return nil
+    }
+    static let alreadyOn = "Phone approvals are already on. To use another phone, turn them off first. That removes the phone enrolled now."
     static let notReady = "COS could not read the server's phone approvals status, so phone approvals stay off. Start the server and try again."
     static let needsFix = "This COS server cannot turn on phone approvals safely yet. Update the server first."
     static let needsTailnetBind = "Phone approvals stay off: the server could not limit your phone's connection to this Mac's Tailscale address. Check that Tailscale is connected."

@@ -2014,20 +2014,21 @@ final class COSControlHelper {
         guard unsupportedPrior.isEmpty else {
             throw HelperError.message("Unsupported execution environment in prior runtime: \(unsupportedPrior.sorted().joined(separator: ", ")). Remove it before adoption.")
         }
-        var values = (previous?.providerEnvironment ?? [:]).filter { providerEnvironmentKeys.contains($0.key) }
+        var launchAgent: [String: String]?
         if let plist = launchAgentPropertyList(), let environment = plist["EnvironmentVariables"] as? [String: String] {
             let unsupported = environment.keys.filter { isUnsupportedExecutionEnvironmentKey($0) }
             guard unsupported.isEmpty else {
                 throw HelperError.message("Unsupported legacy execution environment: \(unsupported.sorted().joined(separator: ", ")). Adoption is refused.")
             }
-            for key in providerEnvironmentKeys {
-                if let value = environment[key], !value.isEmpty { values[key] = value }
-            }
+            launchAgent = environment
         }
-        for key in providerEnvironmentKeys {
-            if let value = ProcessInfo.processInfo.environment[key], !value.isEmpty { values[key] = value }
+        // 0.5.400: the phone approvals switch is carried, never taken from this process's environment, and a running value that
+        // differs from the saved one refuses the install before anything is written (ProviderEnvironmentCore).
+        if let mismatch = ProviderEnvironmentCore.switchMismatch(prior: priorValues, launchAgent: launchAgent) {
+            throw HelperError.message(mismatch)
         }
-        return values
+        return ProviderEnvironmentCore.carried(keys: providerEnvironmentKeys, prior: priorValues, launchAgent: launchAgent,
+                                               process: ProcessInfo.processInfo.environment)
     }
 
     private func launchEnvironment(for manifest: RuntimeManifest) throws -> [String: String] {
@@ -6918,6 +6919,8 @@ final class COSControlHelper {
         let effectiveVersion = runningVersion ?? loadManifest()?.version
         phoneApprovalsOffRequiresClear = change == .off && effectiveVersion.map { versionAtLeast($0, PhoneApprovalsCore.minimumServer) } != false
         var activationBody: String?
+        var onStatus: (status: Int?, body: [String: Any]?)?
+        var onName: String?
         if change != .off {
             let token = try readToken()
             // The signed statement arrives on stdin only; neither a copied name argument nor an environment flag is consent.
@@ -6929,10 +6932,10 @@ final class COSControlHelper {
                   let name = (statement["publicName"] as? String).flatMap(PhoneApprovalsCore.validName) else {
                 throw HelperError.message("Phone approvals require a fresh Touch ID signed activation from COS Control.")
             }
+            // 0.5.400: the server's own status, read before anything is written; PhoneApprovalsOnCore.run decides on it first.
             let status = request("/api/web-key/status", token: token, timeout: 10, refuseRedirects: true)
-            if let refusal = PhoneApprovalsCore.onRefusal(status: status?.status, body: status?.body, disclosedName: name) {
-                throw HelperError.message(refusal)
-            }
+            onStatus = (status?.status, status?.body)
+            onName = name
             activationBody = body
             phoneApprovalsExpectedName = name
         } else {
@@ -6959,9 +6962,9 @@ final class COSControlHelper {
             guard inPlaceActive() else { throw HelperError.message("Install the managed server or choose Manage in place first.") }
             try applyInPlaceProviderEnvironment(environment.set, removingKeys: environment.remove, operationLabel: operationLabel)
         }
-        guard let activationBody else { try applyChange(); return }
+        guard let activationBody, let onName else { try applyChange(); return }
         do {
-            try PhoneApprovalsActivationCore.run(attempt: {
+            try PhoneApprovalsOnCore.run(status: onStatus?.status, body: onStatus?.body, disclosedName: onName, attempt: {
                 let token = try readToken()
                 guard let accepted = request("/api/web-key/activation", method: "POST", token: token, body: activationBody, timeout: 10, refuseRedirects: true),
                       accepted.status == 200, accepted.body?["ok"] as? Bool == true else {
@@ -6973,6 +6976,8 @@ final class COSControlHelper {
                       let cleared = request("/api/web-key/activation", method: "DELETE", token: token, body: "{}", timeout: 10, refuseRedirects: true) else { return false }
                 return cleared.status == 200 && cleared.body?["ok"] as? Bool == true
             })
+        } catch let refused as PhoneApprovalsOnCore.Refused {
+            throw HelperError.message(refused.message)
         } catch PhoneApprovalsActivationCore.Failure.clearUnconfirmed {
             throw HelperError.message("Phone activation failed and the server did not confirm its authorization was removed. Phone approvals may still be on. Turn them off and check again.")
         }
