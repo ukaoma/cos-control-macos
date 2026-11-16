@@ -717,7 +717,9 @@ struct StandDown: Error {}
             var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "America/Chicago")!
             let tick = Date(timeIntervalSince1970: 1_794_000_000)   // Friday 2026-11-06 3:20 PM Chicago
             let dayStart = cal.startOfDay(for: tick)
-            for back in [600.0, 15 * 3_600, 16 * 3_600, 2 * 86_400, 6 * 86_400, 7 * 86_400, 8 * 86_400, 40 * 86_400] {
+            // 10 min, 15 h (earlier today), 16 h (yesterday), 2, 6, 7 and 8 days, 40 days.
+            let backs: [TimeInterval] = [600, 54_000, 57_600, 172_800, 518_400, 604_800, 691_200, 3_456_000]
+            for back in backs {
                 let at = tick.addingTimeInterval(-back)
                 check(DropIt.dayLabel(at, now: dayStart, calendar: cal) == DropIt.dayLabel(at, now: tick, calendar: cal),
                       "[day now] the label for \(Int(back)) s back is the same with the start of the day: \(DropIt.dayLabel(at, now: tick, calendar: cal))")
