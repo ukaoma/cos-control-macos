@@ -5,7 +5,7 @@
 # compared file by file: the box split must not change a pixel.
 #
 # Whole-app compiles, one at a time through the compile guard: one per version for the timing, one per side for the renders
-# (six by default). Run only in a Swift slot the lead cleared. Fixture data only; nothing is read from the Mac.
+# (seven by default: six plus D4's title mutant). Run only in a Swift slot the lead cleared. Fixture data only; nothing is read from the Mac.
 #   COS_TYPING_VERSIONS="before:9b6e2b8 after:WORKTREE"   which versions to time (label:ref, WORKTREE is this tree)
 #   COS_TYPING_SIZES="240"                                which chat sizes
 #   COS_TYPING_RENDERS=0                                  skip the render comparison
@@ -50,6 +50,31 @@ PY
     fi
   done
 done
+
+# D4's mutant for the card-title check: this tree with the thread handed an empty titles map, so a late name never arrives.
+# The check must FAIL here, or "the thread re-ran" would pass on any redraw. One more whole-app compile.
+if [[ "${COS_TYPING_TITLE_MUTANT:-1}" == 1 ]] && grep -q 'titles: cardTitles,' "$ROOT/Sources/DropItViews.swift"; then
+  dest="$DIR/mutant-titles"; mkdir -p "$dest/bin/Fonts" "$dest/home"
+  cp -R "$ROOT/Sources" "$ROOT/Resources" "$dest/"
+  /usr/bin/python3 - "$dest/Sources/DropItViews.swift" <<'PY2'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+for old, new in (("titles: cardTitles,", "titles: [:],"), ("    private var thread: some View {\n", "    private var thread: some View {\n        typingThreadPasses += 1\n")):
+    if s.count(old) != 1: sys.exit(f"mutant target {old!r} found {s.count(old)} times")
+    s = s.replace(old, new)
+p.write_text(s)
+PY2
+  cp "$dest/Resources/Fonts/"*.ttf "$dest/bin/Fonts/"; cp "$dest/Resources/"*.svg "$dest/bin/" 2>/dev/null || true
+  SOURCES=("$dest"/Sources/*.swift); SOURCES=("${(@)SOURCES:#*/COSControlApp.swift}")
+  /usr/bin/python3 "$ROOT/Tests/kit-compile.py" "$ROOT/Tests/compile-guard.sh" "${SWIFTC[@]}" -D T1_CARD_TITLES "${SOURCES[@]}" "$ROOT/Tests/DropItTypingPaint.swift" \
+    -framework SwiftUI -framework AppKit -framework ServiceManagement -framework Vision -o "$dest/bin/typing-paint"
+  out="$(env CFFIXED_USER_HOME="$dest/home" HOME="$dest/home" COS_CONTROL_TEST_HOME="$dest/home" "$dest/bin/typing-paint" 240 mutant-titles 2>/dev/null || true)"
+  if print -r -- "$out" | grep -q 'check FAILED: \[card title\] a session name that arrives later redraws the cards'; then
+    print "title mutant: KILLED (empty titles map fails the late-name check)"
+  else
+    status=1; print -u2 "title mutant: SURVIVED (the late-name check passed with an empty titles map)"
+  fi
+fi
 
 if [[ "${COS_TYPING_RENDERS:-1}" == 1 ]]; then
   print "== renders: 0.5.400 (9b6e2b8) against this tree"
