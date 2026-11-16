@@ -201,8 +201,8 @@ import Foundation
               "[result provider] the link's provider names the session")
         let stranger = ping(line: "Claude has a reply ready.", link: #"{"kind":"session","id":"\#(sid)","label":"Session","provider":"grok"}"#, keyed: true)
         check(DropIt.resultSession(stranger, stranger.links.first) == nil, "[result provider] a provider the reader does not serve opens nothing, the line never overrides it")
-        let old = ping(line: "Claude has a reply ready.", link: #"{"kind":"session","id":"\#(sid)","label":"Session"}"#, keyed: true)
-        check(old.keyNamesSession && DropIt.resultSession(old, old.links.first).map { $0.provider + "|" + $0.id } == "claude|" + sid,
+        let oldItem = ping(line: "Claude has a reply ready.", link: #"{"kind":"session","id":"\#(sid)","label":"Session"}"#, keyed: true)
+        check(oldItem.keyNamesSession && DropIt.resultSession(oldItem, oldItem.links.first).map { $0.provider + "|" + $0.id } == "claude|" + sid,
               "[result old item] no provider: the fixed line's word, when the key names that session")
         for (line, want) in [("Cursor finished the build.", "cursor"), ("Codex stopped on the build. It needs a look.", "codex")] {
             let item = ping(line: line, link: #"{"kind":"session","id":"\#(sid)","label":"Session"}"#, keyed: true, title: "the build")
