@@ -211,14 +211,17 @@ need('"UT-29"' in basic_block and '"PK-01"' in basic_block, "basic", "Open COS o
 need('"$ROOT/Tests/run-web-key.sh"' in suite, "suite lane", "Tests/run.sh runs this lane")
 
 # Immutable audit and lifetime wiring complement the behavioral fixtures; neither a writable manifest nor HTTP can pin trust.
-audit_fn = body_of(helper, helper.index("private func webKeyAssetAudit()"))
+audit_fn = body_of(helper, helper.index("private func webKeyAssetAudit(ownerPID: Int)"))
 need("WebKeyAssetsCore.bundleResource" in audit_fn and '"--verify", "--deep", "--strict", "-R"' in audit_fn
      and "WebKeyAssetsCore.pins(pinData, version: installed.version)" in audit_fn
      and "WebKeyAssetsCore.manifest" in audit_fn and "WebKeyAssetsCore.verified(served, sha: sha)" in audit_fn,
      "immutable asset wiring", "a sealed own-bundle pin governs installed and served bytes")
-need('"--resolve", host + ":3144:127.0.0.1"' in audit_fn
+need('arguments += route.curlArguments' in audit_fn
+     and 'SignerAuditRouteCore.route(host: host, status: body, local: local)' in audit_fn
+     and 'SignerAuditRouteCore.ownsListener(result.output, pid: ownerPID, route: route)' in audit_fn
+     and 'guard routeOwned()' in audit_fn and 'routeOwned() else { return refused("listener_changed") }' in audit_fn
      and '"--noproxy", "*"' in audit_fn and '"--max-redirs", "0"' in audit_fn and '"--insecure"' not in audit_fn and '"-k"' not in audit_fn,
-     "signer TLS wiring", "normal TLS to the owned loopback signer, without proxy or redirects")
+     "signer TLS wiring", "normal TLS to the locally verified tailnet socket owned by the audited PID, without proxy or redirects")
 
 # 0.5.390 (QA 2026-11-09 open question 2): the ts.net signer host is trusted the way the phone trusts it, by the system roots
 # ALONE over the chain each fetch received; never Apple curl's --cacert-plus-keychain. Counted, so a deleted line fails.
@@ -337,8 +340,9 @@ refresh_body = body_of(core, core.index("    func refresh() async {"))
 clear_body = body_of(core, core.index("    private func clear() {"))
 need(refresh_body.count("let readiness = PhoneApprovalsReadiness.read(status: status.status, body: status.body)") == 1
      and "else { clear(); onReadiness = readiness; return }" in refresh_body and refresh_body.count("onReadiness = readiness") == 2
-     and clear_body.count("onReadiness = nil") == 1 and core.count("onReadiness =") == 3,
-     "phone on readiness read", "the readiness is read from every status answer, the off mode's included, and cleared with the rest")
+     and clear_body.count("onReadiness = nil") == 1 and core.count("onReadiness =") == 4
+     and 0 <= refresh_body.find("onReadiness = nil") < refresh_body.find('await ask("status")'),
+     "phone on readiness read", "readiness clears before each status read and with the rest; every status answer, including off mode, supplies fresh readiness")
 # The helper is the real gate: On reads the server's status itself, before the server floor and before anything is written.
 need(set_fn0.find("if change != .off {") > set_fn0.find("PhoneApprovalsCore.change(arguments)") >= 0
      and set_fn0.count('request("/api/web-key/status", token: token, timeout: 10, refuseRedirects: true)') == 1

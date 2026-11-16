@@ -27,7 +27,7 @@ struct WebKeySettingsBlock: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .task(id: refreshes) { if refreshes { await state.refresh() } }
+        .task(id: refreshes) { if refreshes { await state.watchForEnrollment() } }
         .onDisappear { state.cancelActions() }
     }
 }
@@ -49,7 +49,12 @@ enum WebKeyCopy {
     static let registeredAt = "Registered"
     static let copyPin = "Copy pin"
     static let enrollTitle = "Enroll a phone"
-    static let nothingPending = "Start enrollment on your phone. The request shows here."
+    static let nothingPending = "No phone request yet. Open the link on your iPhone. Choose Set up phone approval, then Confirm with passkey to show its code."
+    static let enrollmentSetup = "Scan this QR with your iPhone, with Tailscale connected. Open it in Safari to enroll this phone."
+    static let copyEnrollmentLink = "Copy enrollment link"
+    static let checking = "Checking for phone requests automatically."
+    static let checksPaused = "Automatic checks paused. Use Check again after starting enrollment."
+
     static let typeCode = "Type the 6-digit code your phone shows. Check the key below matches your phone too."
     static let approve = "Approve with Touch ID"
     static let checkAgain = "Check again"
@@ -218,7 +223,7 @@ struct PhoneApprovalsSwitchRow: View {
                 PhoneApprovalsOff.finished(store: pendingStore, helperSucceeded: model.error == nil)
                 pendingOff = pendingStore.load()
             }
-            Task { await state.refresh() }
+            Task { await state.checkForEnrollment() }
         }
         .onChange(of: work.active) { _, active in if !active { held = false; resumeOff() } }
         .onAppear { pendingOff = pendingStore.load(); resumeOff() }
@@ -375,19 +380,43 @@ private struct WebKeyEnrollmentSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(WebKeyCopy.enrollTitle).font(COSType.body(13.5, weight: .semibold)).foregroundStyle(TodayInk.ink)
-            if state.pendingWithoutAudit {
+            HStack(spacing: 12) {
+                Text(WebKeyCopy.enrollTitle).font(COSType.body(13.5, weight: .semibold)).foregroundStyle(TodayInk.ink)
+                Spacer(minLength: 0)
+                if state.refreshing { ProgressView().controlSize(.small).accessibilityLabel("Checking phone enrollment") }
+                Button(WebKeyCopy.checkAgain) { Task { await state.checkForEnrollment() } }
+                    .buttonStyle(COSTextButtonStyle()).disabled(state.busy || state.refreshing)
+            }
+            if state.card == nil, state.cardRefusal == nil, !state.pendingWithoutAudit, state.enrollmentProblem == nil,
+               let url = state.enrollmentURL {
+                VStack(alignment: .leading, spacing: 8) {
+                    QRCodeView(text: url.absoluteString, side: 192, label: "Phone enrollment link")
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(WebKeyCopy.enrollmentSetup).font(COSType.body(12)).foregroundStyle(TodayInk.sub)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(url.absoluteString).font(COSType.mono(11)).foregroundStyle(TodayInk.sub)
+                            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        Button(WebKeyCopy.copyEnrollmentLink) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                        }.buttonStyle(COSTextButtonStyle())
+                    }
+                }
+            }
+            if let problem = state.enrollmentProblem {
+                Text(problem).font(COSType.body(12)).foregroundStyle(COSPalette.amber).fixedSize(horizontal: false, vertical: true)
+            } else if state.pendingWithoutAudit {
                 // Review W9: no card at all unless the server's one PID owns the signer ports.
                 Text(state.audit?.line ?? WebKeyListenerAudit.notGenuineLine).font(COSType.body(12)).foregroundStyle(COSPalette.amber)
-                Button(WebKeyCopy.checkAgain) { Task { await state.runAudit(); await state.refresh() } }
-                    .buttonStyle(COSTextButtonStyle()).disabled(state.busy)
             } else if let refusal = state.cardRefusal {
                 Text(refusal.line).font(COSType.body(12)).foregroundStyle(COSPalette.amber).fixedSize(horizontal: false, vertical: true)
             } else if let card = state.card {
                 WebKeyEnrollmentCardView(state: state, card: card)
             } else {
-                Text(WebKeyCopy.nothingPending).font(COSType.body(12)).foregroundStyle(TodayInk.sub)
+                Text(WebKeyCopy.nothingPending).font(COSType.body(12)).foregroundStyle(TodayInk.sub).fixedSize(horizontal: false, vertical: true)
             }
+            Text(state.watchingForEnrollment ? WebKeyCopy.checking : WebKeyCopy.checksPaused)
+                .font(COSType.body(10.5)).foregroundStyle(COSPalette.muted).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

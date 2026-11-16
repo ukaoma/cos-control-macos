@@ -458,6 +458,51 @@ enum WebKeyAssetsCore {
     }
 }
 
+/// Routes the signer audit to this Mac's explicit tailnet listener. The server cannot choose a remote
+/// destination: its bind report must intersect fresh local Tailscale identity and the audited PID's socket.
+enum SignerAuditRouteCore {
+    struct Route: Equatable, Sendable {
+        let host: String
+        let address: String
+        var curlArguments: [String] { ["--resolve", host + ":3144:" + address, "--interface", address] }
+    }
+
+    static func route(host: String, status: [String: Any], local: TailscaleCore.Status) -> Route? {
+        guard SignerTLSCore.trust(host: host) == .systemRoots,
+              local.running, local.selfDNS == host,
+              let address = local.selfIPv4, TailscaleCore.isTailnet(address),
+              let bind = status["signerBind"] as? [String: Any],
+              bind["scope"] as? String == "tailnet", bind["listening"] as? Bool == true,
+              let addresses = bind["addresses"] as? [String], addresses.contains(address) else { return nil }
+        return Route(host: host, address: address)
+    }
+
+    /// lsof is queried for this exact address/port, with -Fpn. A wildcard is not an explicit bind,
+    /// and every returned socket must belong to the single previously audited managed process.
+    static func ownsListener(_ output: String, pid: Int, route: Route) -> Bool {
+        guard pid > 0 else { return false }
+        var owner: Int?
+        var found = false
+        for row in output.split(separator: "\n", omittingEmptySubsequences: false) {
+            if row.isEmpty { continue }
+            if row.first == "p" {
+                guard let value = Int(row.dropFirst()), value == pid else { return false }
+                owner = value
+            } else if row.first == "f" {
+                // macOS lsof emits the descriptor boundary even when only p/n were requested.
+                let descriptor = row.dropFirst()
+                guard owner == pid, !descriptor.isEmpty,
+                      descriptor.utf8.allSatisfy({ (48...57).contains($0) }),
+                      let value = Int(descriptor), value >= 0 else { return false }
+            } else if row.first == "n" {
+                guard owner == pid, row.dropFirst() == route.address + ":3144" else { return false }
+                found = true
+            } else { return false }
+        }
+        return found
+    }
+}
+
 // MARK: - The signer audit's TLS trust (0.5.390; QA 2026-11-09 open question 2)
 
 /// How Control's signer-file audit (HelperSources/main.swift, webKeyAssetAudit) trusts the HTTPS origin it fetches from.

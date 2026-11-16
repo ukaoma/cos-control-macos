@@ -1,3 +1,9 @@
+## 0.5.399 (build 453): Finish phone enrollment from Settings
+
+- Refresh pending phone enrollment while Settings is open and expose a manual refresh action.
+- Verify the signer through its audited Tailscale address, preserving certificate, managed-owner and release-asset checks.
+- Keep the existing Mac key, server 7.0.50 pins and phone settings.
+
 ## 0.5.398 (build 452): Touch ID authorized phone approvals
 
 Private candidate matched with server 7.0.50. Physical phone enrollment and scoped action acceptance remain separate checks.

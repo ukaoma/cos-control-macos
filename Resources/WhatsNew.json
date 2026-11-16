@@ -1,8 +1,15 @@
 {
-  "version": "0.5.398",
+  "version": "0.5.399",
   "whatsNew": {
-    "summary": "Optional phone approvals with server 7.0.50 require Touch ID authorization on this Mac. Plus everything in 0.5.397: secure phone sign-in, optional session reply notifications, shared COS chat and Usage plan pacing.",
+    "summary": "Phone enrollment refreshes in Mac Settings, with a Check again action and an enrollment QR. The Mac verifies the approval page through its Tailscale connection. Plus everything in 0.5.398: phone approval controls for server 7.0.50, preserving existing Mac keys and notification settings.",
     "sections": [
+      {
+        "title": "0.5.399",
+        "items": [
+          "Phone enrollment refreshes while Settings is open, with a Check again action when you need it.",
+          "The Mac verifies the phone approval page through its Tailscale address before offering Touch ID enrollment."
+        ]
+      },
       {
         "title": "0.5.398",
         "items": [

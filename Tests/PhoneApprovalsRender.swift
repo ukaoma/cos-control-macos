@@ -27,7 +27,8 @@ func iso(_ date: Date) -> String {
 // MARK: The anchor and its keychain stand-in (never the login keychain, never the Secure Enclave)
 
 struct RenderAnchor: WebKeyAnchorSigner {
-    let raw = Data(SHA256.hash(data: Data("phone approvals render anchor, not a real key".utf8)))
+    let raw: Data
+    init(raw: Data = Data(SHA256.hash(data: Data("phone approvals render anchor, not a real key".utf8)))) { self.raw = raw }
     var publicKeyDER: Data { (try! P256.Signing.PrivateKey(rawRepresentation: raw)).publicKey.derRepresentation }
     func sign(_ message: Data, reason: String) async throws -> Data { throw WebKeyAnchorError.signFailed }
 }
@@ -53,9 +54,19 @@ enum Served {
 @MainActor let tlsCertsOff: [String: Any] = ["trusted": false, "reason": "tailnet_https_certs_off", "host": NSNull(), "notAfter": NSNull()]
 @MainActor let tlsReady: [String: Any] = ["trusted": true, "reason": "ok", "host": host, "notAfter": "2027-02-08T17:38:32.000Z"]
 
-@MainActor func webKey(_ served: Served) async -> WebKeyState {
+enum EnrollmentRenderFixture { case empty, request, failure }
+
+@MainActor func webKey(_ served: Served, enrollment: EnrollmentRenderFixture = .empty) async -> WebKeyState {
     let state = WebKeyState()
-    let anchor = RenderAnchor()
+    let goldenURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("fixtures/web-key/golden.json")
+    let golden = try! JSONSerialization.jsonObject(with: Data(contentsOf: goldenURL)) as! [String: Any]
+    let goldenAnchor = golden["anchor"] as! [String: Any]
+    let request = try! JSONSerialization.jsonObject(with: Data((golden["pendingJson"] as! String).utf8)) as! [String: Any]
+    let approval = try! JSONSerialization.jsonObject(with: WebKeyB64.decode(request["approvalJcs"] as! String)!) as! [String: Any]
+    let hasRequest = enrollment == .request
+    let anchor = hasRequest ? RenderAnchor(raw: WebKeyB64.decode(goldenAnchor["d"] as! String)!) : RenderAnchor()
+    let epoch = hasRequest ? (approval["epoch"] as! NSNumber).int64Value : 4
+    let fixtureNow = hasRequest ? Date(timeIntervalSince1970: ((request["startedAt"] as! NSNumber).doubleValue + 1000) / 1000) : base
     let secure = RenderSecure()
     secure.items[SecureEnclaveWebKeyAnchor.blobAccount] = Data("render-anchor-blob".utf8)
     let dir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("web-key-\(UUID().uuidString)", isDirectory: true)
@@ -64,9 +75,9 @@ enum Served {
     state.stateDirectory = dir
     state.loadAnchor = { _ in anchor }
     state.makeAnchor = { anchor }
-    state.now = { base }
+    state.now = { fixtureNow }
     // Control's protected record for this anchor, as a Mac that registered it a day ago holds it.
-    precondition(state.store.save(WebKeyControlState(epoch: 4, revoked: [], anchorSpkiSha256: WebKeyHash.sha256Hex(anchor.publicKeyDER), updatedAt: baseMs)))
+    precondition(state.store.save(WebKeyControlState(epoch: epoch, revoked: [], anchorSpkiSha256: WebKeyHash.sha256Hex(anchor.publicKeyDER), updatedAt: baseMs)))
     let aud = WebKeyProtocol.aud(anchorDER: anchor.publicKeyDER, rpId: host)
     let status: [String: Any]
     switch served {
@@ -77,16 +88,28 @@ enum Served {
                   "certDisclosure": ["issued": issued, "publicName": host]]
     case .on(let tls):
         status = ["enabled": true, "mode": "authority", "origin": origin, "aud": aud, "anchorRegistered": true, "anchorMature": true,
-                  "anchorSetAt": baseMs - 86_400_000, "epoch": 4, "signerTls": tls]
+                  "anchorSetAt": baseMs - 86_400_000, "epoch": epoch, "signerTls": tls]
     }
-    let bodies: [String: [String: Any]] = ["status": status, "keys": ["epoch": 4, "keys": [Any]()], "pending": ["pending": NSNull()]]
+    let listeners: [String: Any] = ["servicePID": 4242,
+        "ports": ["3141": [["pid": 4243, "underService": true]], "3143": [["pid": 4243, "underService": true]], "3144": [["pid": 4243, "underService": true]]],
+        "assets": ["verified": true, "webControlManifestSha256": String(repeating: "a", count: 64), "webSignerManifestSha256": String(repeating: "b", count: 64)]]
+    let bodies: [String: [String: Any]] = ["status": status, "keys": ["epoch": epoch, "keys": [Any]()],
+                                         "pending": ["ok": true, "pending": hasRequest ? request : NSNull()]]
     state.runHelper = { args, _ in
+        if args.count == 3, args[2] == "listeners" { return WebKeyHelperAnswer(ok: true, message: "", details: json(listeners)) }
         guard args.count == 3, args[0] == "web-key", args[1] == "--op", let body = bodies[args[2]] else {
             return WebKeyHelperAnswer(ok: true, message: "", details: json(["transport": "not_ready", "httpStatus": 0]))
         }
-        return WebKeyHelperAnswer(ok: true, message: "", details: json(["transport": "answered", "httpStatus": 200, "body": body]))
+        let status = enrollment == .failure && args[2] == "pending" ? 503 : 200
+        return WebKeyHelperAnswer(ok: true, message: "", details: json(["transport": "answered", "httpStatus": status, "body": body]))
     }
     await state.refresh()
+    if hasRequest {
+        precondition(state.card != nil && state.cardRefusal == nil, "real golden pending request must verify before render")
+        state.typedCode = state.card!.sas
+        precondition(state.approveAllowed, "pending render includes typed code and enabled Touch ID button")
+    }
+    if enrollment == .failure { precondition(state.enrollmentProblem != nil && !state.approveAllowed, "failed check must remain explicit") }
     return state
 }
 
@@ -126,7 +149,7 @@ let handoffReady = #"{"transport":"answered","httpStatus":200,"phone":"ready","p
 
 // MARK: The model (Settings hub fixture values, the server floor's version, nothing loads from a server)
 
-@MainActor func seeded(_ served: Served, peers: String = peersAll) async -> ControllerModel {
+@MainActor func seeded(_ served: Served, peers: String = peersAll, enrollment: EnrollmentRenderFixture = .empty) async -> ControllerModel {
     let model = ControllerModel(startBackgroundWork: false)
     var s = model.status
     s.installed = true; s.running = true; s.managedContract = true; s.ownershipVerified = true
@@ -136,7 +159,7 @@ let handoffReady = #"{"transport":"answered","httpStatus":200,"phone":"ready","p
     s.pairingSupported = true; s.whisperReady = true
     model.status = s
     model.setupGuide.chooseDevicePath(.mac)
-    model.webKey = await webKey(served)
+    model.webKey = await webKey(served, enrollment: enrollment)
     model.glassesPairing = await pairing(peers)
     model.phoneSignIn = await phoneSignIn()
     return model
@@ -196,6 +219,9 @@ struct PhoneCard: View {
         let certsOff = await seeded(.on(signerTls: tlsCertsOff))
         let ready = await seeded(.on(signerTls: tlsReady))
         let noPhone = await seeded(.off, peers: peersNoPhone)
+        let request = await seeded(.on(signerTls: tlsReady), enrollment: .request)
+        let failedCheck = await seeded(.on(signerTls: tlsReady), enrollment: .failure)
+        precondition(ready.webKey.card == nil && ready.webKey.enrollmentProblem == nil && ready.webKey.enrollmentURL != nil, "empty enrollment setup fixture")
         precondition(!off.webKey.visible && !PhoneApprovalsSwitch.isOn(off.webKey.mode), "off fixture")
         precondition(pending.webKey.authority && pending.webKey.anchorRegisteredHere && pending.webKey.signerTLSLine == WebKeySignerTLS.line("pending"), "pending fixture")
         precondition(certsOff.webKey.signerTLSLine == WebKeySignerTLS.certsOff, "certs-off fixture")
@@ -255,6 +281,9 @@ struct PhoneCard: View {
         count += try page(ControlPanel.hubFixture(model: pending, category: .glasses), width: 1280, height: 1400, name: "page-3-all-on-certificate-pending-1280", out: out)
         count += try page(ControlPanel.hubFixture(model: pending, category: .glasses), width: 760, height: 1500, name: "page-4-all-on-certificate-pending-760", out: out)
 
+        count += try page(ControlPanel.hubFixture(model: request, category: .glasses), width: 760, height: 1700, name: "page-7-pending-enrollment-760", out: out)
+        count += try page(ControlPanel.hubFixture(model: ready, category: .glasses), width: 760, height: 1900, name: "page-8-empty-enrollment-760", out: out)
+
         // The card, one step each.
         let cardWidth: CGFloat = 720 + 32
         // PA-C: the turn-on steps, on a server that proves the fix and has not asked for a certificate yet.
@@ -270,7 +299,8 @@ struct PhoneCard: View {
                                                             confirm: confirm, step: step)
             count += try card(PhoneCard(model: model, row: row, confirm: confirm), width: cardWidth, name: name, out: out)
         }
-        for (name, model) in [("card-7-on-https-certificates-off", certsOff), ("card-8-on-certificate-ready", ready)] {
+        for (name, model) in [("card-7-on-https-certificates-off", certsOff), ("card-8-on-certificate-ready", ready),
+                              ("card-9-pending-enrollment", request), ("card-10-enrollment-check-failed", failedCheck)] {
             let confirm = PhoneApprovalsConfirm()
             let row = PhoneApprovalsSwitchRow(model: model, state: model.webKey, pairing: model.glassesPairing, work: .init(), locked: false, confirm: confirm)
             count += try card(PhoneCard(model: model, row: row, confirm: confirm), width: cardWidth, name: name, out: out)

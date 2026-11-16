@@ -9295,7 +9295,7 @@ final class COSControlHelper {
     }
 
     /// Reads immutable matched-server pins only from this helper's own sealed Developer ID app bundle.
-    private func webKeyAssetAudit() -> [String: Any] {
+    private func webKeyAssetAudit(ownerPID: Int) -> [String: Any] {
         func refused(_ reason: String) -> [String: Any] { ["verified": false, "reason": reason] }
         var size: UInt32 = 4096
         var buffer = [CChar](repeating: 0, count: Int(size))
@@ -9345,6 +9345,22 @@ final class COSControlHelper {
               components.user == nil, components.password == nil, components.query == nil, components.fragment == nil, components.path.isEmpty,
               let host = components.host, SignerTLSCore.trust(host: host) == .systemRoots,
               origin == "https://" + host + ":3144", let signerFiles else { return refused("reported_integrity") }
+        func localTailscale() -> TailscaleCore.Status? {
+            let environment = ProcessInfo.processInfo.environment
+            let binary = TailscaleCore.binary(app: TailscaleCore.appPath)
+            guard fm.isExecutableFile(atPath: binary),
+                  let result = ProbeRunner.run(binary, ["status", "--json"],
+                    environment: TailscaleCore.childEnvironment(from: environment), timeout: TailscaleCore.timeout), result.code == 0 else { return nil }
+            return TailscaleCore.parseStatus(installed: true, bundle: nil, output: result.output)
+        }
+        guard let local = localTailscale(),
+              let route = SignerAuditRouteCore.route(host: host, status: body, local: local) else { return refused("listener_ownership") }
+        func routeOwned() -> Bool {
+            guard let result = try? execute("/usr/sbin/lsof", ["-nP", "-iTCP@" + route.address + ":3144", "-sTCP:LISTEN", "-Fpn"], timeout: 5),
+                  result.code == 0 else { return false }
+            return SignerAuditRouteCore.ownsListener(result.output, pid: ownerPID, route: route)
+        }
+        guard routeOwned() else { return refused("listener_ownership") }
         // 11/09 open question 2: the ts.net signer host is checked against the certificate authorities macOS ships ALONE,
         // over the chain each fetch received (SignerTLSCore; close to the phone's check, not equal: SR-06). It used to pass only because Apple's curl
         // adds --cacert to the keychain's trust, and that trust also covers the admin-domain mkcert root. The managed
@@ -9356,11 +9372,12 @@ final class COSControlHelper {
         for (path, sha) in signerFiles.sorted(by: { $0.key < $1.key }) {
             let output = scratch.appendingPathComponent("asset")
             // No token/cookie, no proxy/config inheritance, no redirect following, normal certificate+hostname validation.
-            // --resolve binds the expected HTTPS host to the very loopback PID whose listeners were audited.
+            // Keep the URL's host/SNI, but connect from/to this Mac's verified explicit tailnet listener.
             var arguments: [String] = ["-q", "--silent", "--show-error", "--fail", "--noproxy", "*",
                   "--proto", "=https", "--max-redirs", "0", "--max-time", "5", "--max-filesize", String(WebKeyAssetsCore.maximumFileBytes)]
             arguments += SignerTLSCore.curlTrustArguments(.systemRoots, managedCert: managedCert.path)
-            arguments += ["--resolve", host + ":3144:127.0.0.1", "--output", output.path, origin + (path == "/index.html" ? "/" : path)]
+            arguments += route.curlArguments
+            arguments += ["--output", output.path, origin + (path == "/index.html" ? "/" : path)]
             guard let result = try? execute("/usr/bin/curl", arguments, environment: ["PATH": "/usr/bin:/bin", "CURL_HOME": "/var/empty"], timeout: 7) else {
                 return refused("served_signer_assets")
             }
@@ -9373,6 +9390,8 @@ final class COSControlHelper {
             guard let served = safeBytes(output, limit: WebKeyAssetsCore.maximumFileBytes), WebKeyAssetsCore.verified(served, sha: sha) else { return refused("served_signer_assets") }
             try? fm.removeItem(at: output)
         }
+        guard let after = localTailscale(), SignerAuditRouteCore.route(host: host, status: body, local: after) == route,
+              routeOwned() else { return refused("listener_changed") }
         guard (try? Data(contentsOf: manifestURL)) == before else { return refused("generation_changed") }
         return ["verified": true, "reason": "ok", "webControlManifestSha256": pins.webControlManifestSha256,
                 "webSignerManifestSha256": pins.webSignerManifestSha256]
@@ -9419,7 +9438,7 @@ final class COSControlHelper {
             let unique = Set(owners.values.flatMap { $0 })
             let oneOwned = unique.count == 1 && owners.count == 3 && owners.values.allSatisfy { !$0.isEmpty } &&
                 unique.allSatisfy { pid in service.map { self.isDescendant(pid, of: $0) } ?? false }
-            details["assets"] = oneOwned ? webKeyAssetAudit() : ["verified": false, "reason": "listener_ownership"]
+            details["assets"] = oneOwned ? webKeyAssetAudit(ownerPID: unique.first!) : ["verified": false, "reason": "listener_ownership"]
             // Never carry an audit across a service restart or listener replacement during the byte checks.
             if servicePID() != service { details["assets"] = ["verified": false, "reason": "listener_changed"] }
             for port in WebKeyHelperCore.auditPorts {

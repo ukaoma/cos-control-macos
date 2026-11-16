@@ -1271,6 +1271,10 @@ final class WebKeyState: ObservableObject {
     @Published var typedCode = ""
     @Published private(set) var keys: [WebKeyKeyRow] = []
     @Published private(set) var busy = false
+    @Published private(set) var refreshing = false
+    @Published private(set) var watchingForEnrollment = false
+    /// A failed read is distinct from a confirmed empty pending queue. Retained cards stay disabled until a good read.
+    @Published private(set) var enrollmentProblem: String?
     @Published private(set) var message: String?
     @Published private(set) var rollbackNote: String?
     @Published private(set) var controlState: WebKeyControlState?
@@ -1287,6 +1291,7 @@ final class WebKeyState: ObservableObject {
     private var origin: String?
     private var readID: UUID?
     private var actionTask: Task<Void, Never>?
+    private var enrollmentWatchID: UUID?
     private var registeredAnchorNeedsStateRebind = false
     private var recoveryRegistration = false
 
@@ -1322,13 +1327,61 @@ final class WebKeyState: ObservableObject {
         } catch { return nil }
     }
 
-    /// A new read invalidates approval until both protected records and the server agree.
+    /// Only a validated HTTPS signer origin tied to this Mac's registered anchor is offered to the phone.
+    var enrollmentURL: URL? {
+        guard authority, anchorRegisteredHere, let origin, WebKeyProtocol.signerHost(origin) != nil else { return nil }
+        return URL(string: origin)
+    }
+
+    /// Settings/manual reads never invalidate an approval or a Touch ID operation already in progress. An in-flight
+    /// refresh covers simultaneous clicks/timer ticks; there is never a second read racing it to clear the card.
+    func checkForEnrollment() async {
+        guard !Task.isCancelled, !busy, actionTask == nil, !refreshing else { return }
+        await refresh()
+    }
+
+    /// At most 120 reads, five seconds apart, scoped to SwiftUI's cancellable Settings task. Manual Check again
+    /// remains available after this bound. The injected pause lets regression checks advance without wall time.
+    func watchForEnrollment(checks: Int = 120, pause: @MainActor () async throws -> Void = {
+        try await Task.sleep(for: .seconds(5))
+    }) async {
+        guard !Task.isCancelled, enrollmentWatchID == nil else { return }
+        let watchID = UUID()
+        enrollmentWatchID = watchID
+        watchingForEnrollment = true
+        defer {
+            if enrollmentWatchID == watchID { enrollmentWatchID = nil; watchingForEnrollment = false }
+        }
+        for index in 0..<max(0, min(checks, 120)) {
+            guard !Task.isCancelled, enrollmentWatchID == watchID else { return }
+            await checkForEnrollment()
+            guard !Task.isCancelled, enrollmentWatchID == watchID else { return }
+            if index + 1 < min(checks, 120) {
+                do { try await pause() } catch { return }
+            }
+        }
+    }
+
+    /// A new read invalidates approval until both protected records and the server agree. Action-owned refreshes also
+    /// use this method while busy, after their own Touch ID check; passive Settings reads go through checkForEnrollment.
     func refresh() async {
+        guard !Task.isCancelled, !refreshing else { return }
+        refreshing = true
+        defer { refreshing = false }
         let id = UUID()
         readID = id
         protectionReady = false
         recoveryRequired = false
-        guard let status = await ask("status"), current(id) else { if current(id) { clear() }; return }
+        onReadiness = nil
+        guard let status = await ask("status"), current(id) else {
+            if current(id) { enrollmentProblem = "Control could not check phone enrollment. The COS server did not answer. Check again." }
+            return
+        }
+        if status.status != 200 && status.status != 404 {
+            enrollmentProblem = "The COS server refused the enrollment check (HTTP \(status.status)). Check again."
+            return
+        }
+        enrollmentProblem = nil
         let readiness = PhoneApprovalsReadiness.read(status: status.status, body: status.body)
         let served = WebKeyServerMode.read(status: status.status, body: status.body)
         guard served != .off, let suppliedOrigin = status.body["origin"] as? String else { clear(); onReadiness = readiness; return }
@@ -1358,7 +1411,7 @@ final class WebKeyState: ObservableObject {
             return
         }
         guard await syncState(anchorSpki: anchor.publicKeyDER, id: id), current(id) else {
-            if current(id) { card = nil; typedCode = "" }
+            if current(id) { card = nil; typedCode = ""; enrollmentProblem = message ?? "Control could not confirm its protected phone record. Check again." }
             return
         }
         protectionReady = true
@@ -1374,6 +1427,7 @@ final class WebKeyState: ObservableObject {
         signerTLSLine = nil
         signerTLSStoredLine = nil
         onReadiness = nil
+        enrollmentProblem = nil
     }
 
     /// Bootstrap, right after THIS run registered the anchor (the same condition as authority's rebind): start Control's
@@ -1490,9 +1544,25 @@ final class WebKeyState: ObservableObject {
     }
 
     private func loadPending(anchorDER: Data, id: UUID) async {
-        guard let answer = await ask("pending"), current(id) else { return }
-        guard answer.status == 200, let pending = answer.body["pending"] as? [String: Any] else {
+        guard let answer = await ask("pending"), current(id) else {
+            if current(id) {
+                protectionReady = false
+                enrollmentProblem = "Control could not check the phone request. The COS server did not answer. Check again."
+            }
+            return
+        }
+        guard answer.status == 200, answer.body["ok"] == nil || answer.body["ok"] as? Bool == true else {
+            protectionReady = false
+            enrollmentProblem = "The COS server refused the phone request check (HTTP \(answer.status)). Check again."
+            return
+        }
+        if answer.body["pending"] is NSNull {
             card = nil; cardRefusal = nil; pendingWithoutAudit = false; typedCode = ""
+            return
+        }
+        guard let pending = answer.body["pending"] as? [String: Any] else {
+            protectionReady = false
+            enrollmentProblem = "The COS server returned an unreadable phone request. Check again."
             return
         }
         if !(audit?.fresh(now: now()) ?? false) { await runAudit() }
@@ -1530,30 +1600,35 @@ final class WebKeyState: ObservableObject {
     }
 
     var approveAllowed: Bool {
-        mode == .authority && visible && anchorRegisteredHere && protectionReady && controlState != nil &&
+        !refreshing && mode == .authority && visible && anchorRegisteredHere && protectionReady && controlState != nil &&
         WebKeyApproveGate.allowed(card: card, typed: typedCode, audit: audit, anchor: anchor != nil, now: now())
     }
 
     func startRegistration() {
+        guard !refreshing else { return }
         guard !busy, actionTask == nil, !anchorRegisteredHere, !foreignAnchor else { return }
         actionTask = Task { await createOrRegisterAnchor(); actionTask = nil }
     }
     /// Replacing the server's anchor (it is not this Mac's) revokes every phone key and restarts the 24 hour clock, so it
     /// runs only from its confirmation (WebKeyAnchorSection's "Replace the approval key?").
     func startReplace() {
+        guard !refreshing else { return }
         guard !busy, actionTask == nil, foreignAnchor else { return }
         actionTask = Task { await createOrRegisterAnchor(replace: true); actionTask = nil }
     }
     func startReset() {
+        guard !refreshing else { return }
         guard !busy, actionTask == nil, recoveryRequired, mode == .authority else { return }
         actionTask = Task { await createOrRegisterAnchor(recovery: true); actionTask = nil }
     }
     func startApproval() {
+        guard !refreshing else { return }
         guard !busy, actionTask == nil else { return }
         actionTask = Task { await approve(); actionTask = nil }
     }
     func cancelActions() {
         actionTask?.cancel(); actionTask = nil
+        enrollmentWatchID = nil; watchingForEnrollment = false
         readID = nil; card = nil; typedCode = ""; protectionReady = false; audit = nil
     }
 
@@ -1568,7 +1643,7 @@ final class WebKeyState: ObservableObject {
     }
 
     func createOrRegisterAnchor(recovery: Bool = false, replace: Bool = false) async {
-        guard visible, !busy, let expectedRead = readID else { return }
+        guard visible, !busy, !refreshing, let expectedRead = readID else { return }
         // The server resets setAt even when the SAME key registers again (and a replacement revokes every phone), so a
         // plain Register never runs over an anchor the server already holds: only a confirmed replace or reset does.
         guard recovery || replace || (!anchorRegisteredHere && !foreignAnchor) else {
@@ -1634,7 +1709,7 @@ final class WebKeyState: ObservableObject {
 
     /// Fresh owner approval for On. This never creates/replaces an anchor or changes live settings itself.
     func signActivation(phone: PhoneApprovalsSwitch.Phone, disclosedName: String) async throws -> Data {
-        guard !busy else { throw WebKeyAnchorError.signFailed }
+        guard !busy, !refreshing else { throw WebKeyAnchorError.signFailed }
         busy = true; defer { busy = false }
         loadLocalAnchor()
         guard let anchor else { throw WebKeyAnchorError.signFailed }
@@ -1682,7 +1757,7 @@ final class WebKeyState: ObservableObject {
     func pinJSON() -> String? { anchor.map { WebKeyProtocol.anchorPin(spki: $0.publicKeyDER, pinnedAtMs: nowMs()) } }
 
     func approve() async {
-        guard !busy, visible, let expectedRead = readID else { return }
+        guard !busy, !refreshing, visible, let expectedRead = readID else { return }
         busy = true; defer { busy = false }
         if !(audit?.fresh(now: now()) ?? false) { await runAudit() }
         guard current(expectedRead), approveAllowed, let card, let anchor else { message = "Type the code your phone shows after the approval checks pass."; return }
@@ -1722,7 +1797,7 @@ final class WebKeyState: ObservableObject {
     /// failure is said as what it is (WebKeyRevokeOutcome). True only when the server answered 200.
     @discardableResult
     func revoke(_ kid: String) async -> Bool {
-        guard mode == .authority, visible, !busy,
+        guard mode == .authority, visible, !busy, !refreshing,
               kid.range(of: #"\A[A-Za-z0-9_-]{22}\z"#, options: .regularExpression) != nil else { return false }
         busy = true; defer { busy = false }
         protectionReady = false; card = nil; typedCode = ""
@@ -1750,7 +1825,7 @@ final class WebKeyState: ObservableObject {
     /// the server answered 200 (option A's Off reads it: a false never reads as stopped).
     @discardableResult
     func revokeAll() async -> Bool {
-        guard mode == .authority, visible, !busy else { return false }
+        guard mode == .authority, visible, !busy, !refreshing else { return false }
         busy = true; defer { busy = false }
         protectionReady = false; card = nil; typedCode = ""
         var local: (saved: Bool, problem: String?) = (false, WebKeyRevokeOutcome.noAnchor)

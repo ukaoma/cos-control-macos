@@ -147,6 +147,9 @@ zsh "$ROOT/Tests/preflight.sh"
 # Phone approvals (server 6.99.31, COS_WEB_KEY_AUTHORITY): the anchor, the enrollment card from approvalJcs, the typed code,
 # the listener audit and Control's revocation record, against the server's own golden vectors, then the wiring pins.
 "$ROOT/Tests/run-web-key.sh"
+# 0.5.399: pending requests refresh without racing Touch ID; signer audit uses the managed tailnet socket.
+"$ROOT/Tests/run-web-key-enrollment-refresh.sh"
+"$ROOT/Tests/run-signer-audit-route.sh"
 # Glasses pairing (contract 2026-10-09): the Tailscale and pairing core against real-shape fixtures.
 "$ROOT/Tests/run-pairing.sh"
 # Manual Mac spool/flush checks use fixture bytes only; never open audio or permissions.
