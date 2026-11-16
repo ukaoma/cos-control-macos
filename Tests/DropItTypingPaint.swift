@@ -24,6 +24,8 @@ nonisolated(unsafe) var typingThreadPasses = 0
 @MainActor final class TypingHost: ObservableObject {
     @Published var tick = 0
     @Published var shown = true
+    /// A session name that arrives later (the window's session lists), for the card-title hook where the tree has one.
+    var name: String?
 }
 
 struct TypingHostView: View {
@@ -31,11 +33,19 @@ struct TypingHostView: View {
     let store: DropItStore
     let prep: MeetingPrepStore
     let day: Date
+    var hooks: DropItComposerHooks {
+        var hooks = DropItComposerHooks()
+        #if T1_CARD_TITLES
+        let name = host.name
+        hooks.cardTitle = { item in name.map { $0 + " " + item.id.suffix(3) } ?? item.title }
+        #endif
+        return hooks
+    }
     var body: some View {
         let tick = host.tick
         Group {
             if host.shown {
-                DropItChatPane(store: store, prep: prep, hooks: DropItComposerHooks(), onAllMessages: { _ = tick }, onHistory: { _ = tick },
+                DropItChatPane(store: store, prep: prep, hooks: hooks, onAllMessages: { _ = tick }, onHistory: { _ = tick },
                                onOpen: { _, _ in _ = tick }, now: day, polls: false)
             } else {
                 Color.clear
@@ -137,6 +147,16 @@ struct TypingHostView: View {
         typingThreadPasses = 0
         for _ in 0..<3 { host.tick += 1; pumpTyping(0.2) }
         let clockPasses = typingThreadPasses
+        #if T1_CARD_TITLES
+        // A name that arrives later (the window redraws with new session lists) reaches the cards, which the window no longer
+        // rebuilds: the pane hands the headings over as a value.
+        typingThreadPasses = 0
+        host.name = "Fixture session"; host.tick += 1; pumpTyping(0.3)
+        check(typingThreadPasses >= 1, "[card title] a session name that arrives later redraws the cards (thread passes \(typingThreadPasses))")
+        typingThreadPasses = 0
+        host.tick += 1; pumpTyping(0.3)
+        check(typingThreadPasses == clockPasses, "[card title] the same names on the next rebuild leave the cards as a plain rebuild does")
+        #endif
 
         // Focus and the words hold through a real change, a parent rebuild, an attachment and a dictated insert.
         fx.feedBody = #""items":["# + (0...pings).map(ping).joined(separator: ",") + #"],"version":2,"more":false"#

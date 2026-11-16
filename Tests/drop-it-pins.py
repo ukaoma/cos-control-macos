@@ -266,20 +266,22 @@ need(".onChange(of: draft) { _, value in store.composerDraft = value }" in box_s
 need(".onDisappear { store.closed() }" in pane_src, "box split", "closing the chat still resets its N new line")
 paint_src = read("Tests/DropItTypingPaint.swift"); paint_sh = read("Tests/run-drop-it-typing-paint.sh")
 need(all(t in paint_src for t in ("[focus] one message box across keys, polls, a rebuild, a file and dictation", "[dictation] text set the way Mac dictation sets it",
-                                  "[send] words typed while the Ask was starting stay in the box", "[draft] the box comes back with the store's words"))
+                                  "[send] words typed while the Ask was starting stay in the box", "[draft] the box comes back with the store's words",
+                                  "[card title] a session name that arrives later redraws the cards"))
      and 'anchor = "    private var thread: some View {\\n"' in paint_sh and "cmp -s" in paint_sh and "run-drop-it-typing-paint" not in run_sh,
      "box split", "the hand-run paint harness keeps its focus, dictation, send and draft checks, its pass counter and its render comparison")
 
 # 0.5.401 (typing lag): the thread is its own view whose inputs compare equal across the window's 30-second rebuild.
 thread_view = views_src[views_src.index("struct DropItThread: View {"):views_src.index("// MARK: The composer: Ask and Drop")]
 fields = thread_view[:thread_view.index("    var body: some View { thread }")]
-need("DropItThread(store: store, now: now, actions: threadActions.refreshed(onOpen: onOpen, hooks: hooks), jumpRequest: $jumpRequest)" in pane_src
+need("DropItThread(store: store, now: now, titles: cardTitles, actions: threadActions.refreshed(onOpen: onOpen, hooks: hooks),\n"
+     "                         jumpRequest: $jumpRequest)" in pane_src
      and "@State private var threadActions = DropItThreadActions()" in pane_src and "private var thread: some View" not in pane_src
      and not any(w in pane_src for w in ("followsLatest", "moveSearch", "movePick")), "thread split",
      "the pane builds the thread as its own view and keeps none of its scroll or move state")
-need("    @ObservedObject var store: DropItStore\n    let now: Date\n    let actions: DropItThreadActions\n    @Binding var jumpRequest: Int\n" in fields
+need("    @ObservedObject var store: DropItStore\n    let now: Date\n" in fields and "    let titles: [String: String?]\n    let actions: DropItThreadActions\n    @Binding var jumpRequest: Int\n" in fields
      and "->" not in fields and "@MainActor final class DropItThreadActions {" in views_src, "thread split",
-     "the thread's inputs are the store, the day, the actions by reference and the jump: no closure SwiftUI cannot compare")
+     "the thread's inputs are the store, the day, the card titles as a value, the actions by reference and the jump: no closure SwiftUI cannot compare")
 need("await actions.hooks.loadMoveOptions(); moveOptionsLoaded += 1" in thread_view and "_ = moveOptionsLoaded" in thread_view
      and "actions.onOpen(item, action)" in thread_view, "thread split",
      "the move box redraws when its places arrive (they live in the window's model), and a card opens through the newest action")

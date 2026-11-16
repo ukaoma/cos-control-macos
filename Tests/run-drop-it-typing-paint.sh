@@ -1,7 +1,7 @@
 #!/bin/zsh
 # 0.5.401 typing lag, measurement B: keystroke to painted frame in the COS chat, and the message box's behaviour checks
-# (Tests/DropItTypingPaint.swift), on 0.5.400 as installed (9b6e2b8), "0.5.401 small" (5596437) and this tree, at N=240
-# (his chat when it opens) and N=400, with the box split alone (e8a6d7f) beside them. Then the chat's renders (Tests/run-drop-it.sh render) on 0.5.400 and on this tree,
+# (Tests/DropItTypingPaint.swift), on 0.5.400 as installed (9b6e2b8), "0.5.401 small" (1309082, on Open result) and this tree, at N=240
+# (his chat when it opens) and N=400, with the box split alone (82a30b5) beside them. Then the chat's renders (Tests/run-drop-it.sh render) on 0.5.400 and on this tree,
 # compared file by file: the box split must not change a pixel.
 #
 # Whole-app compiles, one at a time through the compile guard: one per version for the timing, one per side for the renders
@@ -11,7 +11,7 @@
 #   COS_TYPING_RENDERS=0                                  skip the render comparison
 set -euo pipefail
 ROOT="${0:A:h:h}"
-VERSIONS=(${=${COS_TYPING_VERSIONS:-before:9b6e2b8 small:5596437 box:e8a6d7f after:WORKTREE}})
+VERSIONS=(${=${COS_TYPING_VERSIONS:-before:9b6e2b8 small:1309082 box:82a30b5 after:WORKTREE}})
 SIZES=(${=${COS_TYPING_SIZES:-240 400}})
 DIR="$(mktemp -d /tmp/cos-typing-paint.XXXXXX)"
 trap 'rm -rf "$DIR"' EXIT
@@ -40,7 +40,9 @@ PY
   cp "$dest/Resources/"*.svg "$dest/bin/" 2>/dev/null || true
   SOURCES=("$dest"/Sources/*.swift)
   SOURCES=("${(@)SOURCES:#*/COSControlApp.swift}")
-  /usr/bin/python3 "$ROOT/Tests/kit-compile.py" "$ROOT/Tests/compile-guard.sh" "${SWIFTC[@]}" "${SOURCES[@]}" "$ROOT/Tests/DropItTypingPaint.swift" \
+  # The card-title check needs the hook (0.5.401 Open result); older versions build without it.
+  FLAGS=(); grep -q 'var cardTitle: (DropIt.Item) -> String?' "$dest/Sources/DropItViews.swift" && FLAGS=(-D T1_CARD_TITLES)
+  /usr/bin/python3 "$ROOT/Tests/kit-compile.py" "$ROOT/Tests/compile-guard.sh" "${SWIFTC[@]}" "${FLAGS[@]}" "${SOURCES[@]}" "$ROOT/Tests/DropItTypingPaint.swift" \
     -framework SwiftUI -framework AppKit -framework ServiceManagement -framework Vision -o "$dest/bin/typing-paint"
   for n in "${SIZES[@]}"; do
     if ! env CFFIXED_USER_HOME="$dest/home" HOME="$dest/home" COS_CONTROL_TEST_HOME="$dest/home" "$dest/bin/typing-paint" "$n" "$label" 2>"$dest/stderr-$n.log"; then

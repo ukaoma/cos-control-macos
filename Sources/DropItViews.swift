@@ -183,7 +183,8 @@ struct DropItChatPane: View {
             // 0.5.401 (typing lag): the thread is its own view with inputs SwiftUI can compare (the store, the day, the actions
             // by reference, the jump), so neither a keystroke in the box nor the window's 30-second rebuild re-runs it. Only a
             // change in the chat, the day, a jump or its own state does.
-            DropItThread(store: store, now: now, actions: threadActions.refreshed(onOpen: onOpen, hooks: hooks), jumpRequest: $jumpRequest)
+            DropItThread(store: store, now: now, titles: cardTitles, actions: threadActions.refreshed(onOpen: onOpen, hooks: hooks),
+                         jumpRequest: $jumpRequest)
             if prep.isOpen {
                 ScrollView { MeetingPrepComposer(store: prep) {
                     // The box comes back when prep closes and takes these words (DropItComposerBox's onAppear).
@@ -225,6 +226,16 @@ struct DropItChatPane: View {
             }
         }
         .onDisappear { store.closed() }
+    }
+
+    /// 0.5.401: the cards' headings, worked out on each pane pass through hooks.cardTitle (a Reply ready card's session name,
+    /// from the window's session lists) and handed to the thread as a value, only where it differs from the card's own title.
+    /// The thread is not rebuilt with the window, so a name that arrives later reaches it this way: the window redraws the
+    /// pane when its lists change, the value changes, and the thread redraws.
+    private var cardTitles: [String: String?] {
+        var titles: [String: String?] = [:]
+        for item in store.chatItems { let title = hooks.cardTitle(item); if title != item.title { titles[item.id] = title } }
+        return titles
     }
 
     private var prepDrafts: some View {
@@ -301,6 +312,8 @@ struct DropItChatPane: View {
 struct DropItThread: View {
     @ObservedObject var store: DropItStore
     let now: Date
+    /// The cards' headings that differ from their own titles (DropItChatPane.cardTitles).
+    let titles: [String: String?]
     let actions: DropItThreadActions
     @Binding var jumpRequest: Int
     @State private var moving: String?
@@ -458,7 +471,7 @@ struct DropItThread: View {
                 HStack(alignment: .top, spacing: 11) {
                     DropItGlyph(glyph: glyph)
                     VStack(alignment: .leading, spacing: 2) {
-                        if let title = hooks.cardTitle(item) {
+                        if let title = titles[item.id] ?? item.title {
                             Text(title).font(COSType.body(14, weight: .semibold)).foregroundStyle(TodayInk.ink).fixedSize(horizontal: false, vertical: true)
                         }
                         Text(item.line).font(COSType.body(item.title == nil ? 14 : 12.5)).foregroundStyle(item.title == nil ? TodayInk.ink : TodayInk.sub)

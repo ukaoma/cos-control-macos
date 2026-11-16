@@ -62,7 +62,12 @@ need(result.count("select(.sessions)\n        dropItCameBack = DropIt.cameBack")
 need("await model.loadClaudeSessions()" in result and "guard section == .sessions, !showingSettings else { return }" in result,
      "[open result unlisted] one read of the list, and only while Sessions is still showing")
 need(window.count("cardTitle: { item in DropIt.cardTitle(item) { provider, id in dropItSessionName(provider: provider, id: id) } }") == 1
-     and chat.count("if let title = hooks.cardTitle(item) {") == 1 and chat.count("if let title = item.title {") == 0, "[card title] the chat's card heading goes through cardTitle")
+     # 0.5.401 (typing lag, T1): the cards live in DropItThread, which the window does not rebuild, so the pane works the
+     # headings out through hooks.cardTitle on each of its passes and hands them over as a value the card reads.
+     and chat.count("for item in store.chatItems { let title = hooks.cardTitle(item); if title != item.title { titles[item.id] = title } }") == 1
+     and chat.count("hooks.cardTitle(") == 1 and chat.count("titles: cardTitles,") == 1
+     and chat.count("if let title = titles[item.id] ?? item.title {") == 1 and chat.count("if let title = item.title {") == 0,
+     "[card title] the chat's card heading goes through cardTitle, handed from the pane to the thread as a value")
 need("rowParts" not in chat and "rowParts" not in drop and chat.count("Text(DropIt.rowLine(store.summary))") == 1,
      "[pinned row] unchanged from 0.5.400: the server's line stays, so nothing is split off")
 need(window.count("private func dropItSessionName(provider: String, id: String) -> String? {") == 1
