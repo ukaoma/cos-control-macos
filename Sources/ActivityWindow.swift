@@ -11654,7 +11654,8 @@ extension ActivityWindow {
                 guard let provider = handoffStore.models.first(where: { $0.id == id })?.provider else { return [] }
                 return MessageReply.effortChoices(provider: provider, efforts: handoffStore.efforts)
             },
-            loadAskModels: { [handoffStore] in if handoffStore.models.isEmpty { await handoffStore.refresh() } })
+            loadAskModels: { [handoffStore] in if handoffStore.models.isEmpty { await handoffStore.refresh() } },
+            cardTitle: { item in DropIt.cardTitle(item) { provider, id in dropItSessionName(provider: provider, id: id) } })
     }
 
     /// An open action on a chat item: Work with the card selected, the session, Threads, Memories To review, or Messages. Each
@@ -11677,7 +11678,51 @@ extension ActivityWindow {
     func dropItOpen(_ item: DropIt.Item, _ action: DropIt.Action) {
         if let prep = action.prep { openMeetingPrep(title: prep.title, startsAt: prep.startsAt); return }
         if action.id == "prep" { openMeetingPrep(title: item.title ?? "Meeting prep", startsAt: nil); return }
+        if action.id == "open_result" { dropItOpenResult(item); return }
         dropItFollow(action.id, link: DropIt.link(for: action, in: item))
+    }
+
+    /// 0.5.401 (Miles 2026-11-16 14:49): Open result opens the session that replied, not the Sessions list. Before this build the
+    /// button did nothing on the Mac (dropItFollow had no case for it). The session comes from DropIt.resultSession, never a guess;
+    /// without one it is today's tap (the list, the card, or the chat). The "Opened from your COS chat." strip is the way back.
+    func dropItOpenResult(_ item: DropIt.Item) {
+        guard let at = DropIt.resultSession(item, item.links.first(where: { $0.kind == "session" })) else {
+            switch DropIt.resultFallback(item) {
+            case "sessions":
+                select(.sessions)
+                dropItCameBack = DropIt.cameBack
+            case "open_card": dropItFollow("open_card", link: item.links.first(where: { $0.kind == "card" }))
+            default: dropItFollow("open_messages", link: nil)
+            }
+            return
+        }
+        let id = DropIt.readerID(provider: at.provider, id: at.id)
+        select(.sessions)
+        dropItCameBack = DropIt.cameBack
+        if dropItOpenListedSession(id) { return }
+        // Not in the list this Mac has read yet: read it once, then open it. Still not listed: the Sessions list, as before.
+        Task {
+            await model.loadClaudeSessions()
+            guard section == .sessions, !showingSettings else { return }
+            if !dropItOpenListedSession(id) { todayLog.info("open result fell back to Sessions: the session is not listed") }
+        }
+    }
+
+    /// The listed session with this `provider:native` id, opened in Sessions. False when this Mac does not list it.
+    private func dropItOpenListedSession(_ id: String) -> Bool {
+        guard let row = model.claudeSessions.first(where: { ClaudeSession.sameSession($0.id, id) })
+                ?? model.petSessions.first(where: { ClaudeSession.sameSession($0.id, id) }) else { return false }
+        selectedSessionID = row.id
+        model.openClaudeSession(row)
+        return true
+    }
+
+    /// The name a Reply ready card shows: the session's own name from this Mac's session lists (0.5.401, Miles 14:52).
+    private func dropItSessionName(provider: String, id: String) -> String? {
+        let wanted = DropIt.readerID(provider: provider, id: id)
+        let row = model.claudeSessions.first(where: { $0.provider == provider && ClaudeSession.sameSession($0.id, wanted) })
+            ?? model.petSessions.first(where: { $0.provider == provider && ClaudeSession.sameSession($0.id, wanted) })
+        return row?.name
     }
 
     /// History's Open: where the drop lives, or the chat when it lives nowhere now.

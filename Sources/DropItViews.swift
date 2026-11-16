@@ -147,6 +147,8 @@ struct DropItComposerHooks {
     var askModels: () -> [MessageReply.Choice] = { [] }
     var askEfforts: (String) -> [WorkEffortChoice] = { _ in [] }
     var loadAskModels: () async -> Void = {}
+    /// 0.5.401: a card's heading. A Reply ready card shows its session's name (DropIt.cardTitle); every other card its own title.
+    var cardTitle: (DropIt.Item) -> String? = { $0.title }
 }
 
 private struct DropItBottomPreference: PreferenceKey {
@@ -426,7 +428,7 @@ struct DropItChatPane: View {
                 HStack(alignment: .top, spacing: 11) {
                     DropItGlyph(glyph: glyph)
                     VStack(alignment: .leading, spacing: 2) {
-                        if let title = item.title {
+                        if let title = hooks.cardTitle(item) {
                             Text(title).font(COSType.body(14, weight: .semibold)).foregroundStyle(TodayInk.ink).fixedSize(horizontal: false, vertical: true)
                         }
                         Text(item.line).font(COSType.body(item.title == nil ? 14 : 12.5)).foregroundStyle(item.title == nil ? TodayInk.ink : TodayInk.sub)

@@ -188,6 +188,62 @@ import Foundation
         check(DropIt.serverActions == ["reminder_done", "snooze_1h", "snooze_tomorrow", "when:tomorrow_9", "when:monday_9", "dismiss"], "[actions] the six server actions")
         check(DropIt.Action(id: "snooze_1h", label: "Snooze").isServerAction && !DropIt.Action(id: "open_card", label: "Open").isServerAction
               && !DropIt.Action(id: "choose:o1", label: "x").isServerAction, "[actions] only the server actions are server actions")
+        // MARK: Open result (0.5.401, server 7.0.52)
+        func json(_ text: String) -> JSONValue { try! JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)) }
+        func ping(line: String, link: String, keyed: Bool = false, source: String = "cos", title: String = "Reply ready",
+                  extra: String = "") -> DropIt.Item {
+            DropIt.item(json(#"{"id":"fi_1","kind":"ping","threadId":"t","createdAt":"2026-11-16T20:00:00.000Z","readAt":null,"source":"\#(source)","title":"\#(title)","line":"\#(line)","links":[\#(extra)\#(link)],"actions":[{"id":"open_result","label":"Open result"}],"state":"live""# + (keyed ? #","keyNamesSession":true"# : "") + "}"))!
+        }
+        let sid = "6a0f3c2e-1b2d-4e5f-8a9b-0c1d2e3f4a5b"
+        let withProvider = ping(line: "Codex has a reply ready.", link: #"{"kind":"session","id":"\#(sid)","label":"Session","provider":"codex"}"#)
+        check(withProvider.links.first?.provider == "codex", "[result parse] a session link's provider is read")
+        check(DropIt.resultSession(withProvider, withProvider.links.first).map { $0.provider + "|" + $0.id } == "codex|" + sid,
+              "[result provider] the link's provider names the session")
+        let stranger = ping(line: "Claude has a reply ready.", link: #"{"kind":"session","id":"\#(sid)","label":"Session","provider":"grok"}"#, keyed: true)
+        check(DropIt.resultSession(stranger, stranger.links.first) == nil, "[result provider] a provider the reader does not serve opens nothing, the line never overrides it")
+        let old = ping(line: "Claude has a reply ready.", link: #"{"kind":"session","id":"\#(sid)","label":"Session"}"#, keyed: true)
+        check(old.keyNamesSession && DropIt.resultSession(old, old.links.first).map { $0.provider + "|" + $0.id } == "claude|" + sid,
+              "[result old item] no provider: the fixed line's word, when the key names that session")
+        for (line, want) in [("Cursor finished the build.", "cursor"), ("Codex stopped on the build. It needs a look.", "codex")] {
+            let item = ping(line: line, link: #"{"kind":"session","id":"\#(sid)","label":"Session"}"#, keyed: true)
+            check(DropIt.resultSession(item, item.links.first)?.provider == want, "[result old item] the finished and stopped lines name their provider: \(line)")
+        }
+        check(DropIt.resultSession(ping(line: "Claude has a reply ready.", link: #"{"kind":"session","id":"\#(sid)","label":"Session"}"#), nil) == nil,
+              "[result old item] no link, nothing")
+        let unkeyed = ping(line: "Claude has a reply ready.", link: #"{"kind":"session","id":"\#(sid)","label":"Session"}"#)
+        check(!unkeyed.keyNamesSession && DropIt.resultSession(unkeyed, unkeyed.links.first) == nil, "[result old item] a key that does not name the session: nothing")
+        let fromMac = ping(line: "Claude has a reply ready.", link: #"{"kind":"session","id":"\#(sid)","label":"Session"}"#, keyed: true, source: "mac")
+        check(DropIt.resultSession(fromMac, fromMac.links.first) == nil, "[result old item] only a COS item")
+        for line in ["Your agent has a reply ready.", "claude has a reply ready.", "Claude has a reply ready. More", "Grok has a reply ready.", "Claude finished"] {
+            let item = ping(line: line, link: #"{"kind":"session","id":"\#(sid)","label":"Session"}"#, keyed: true)
+            check(DropIt.resultSession(item, item.links.first) == nil, "[result old item] a line that is not the server's fixed line names nothing: \(line)")
+        }
+        let second = ping(line: "Claude has a reply ready.", link: #"{"kind":"session","id":"other-1","label":"Other"}"#, keyed: true,
+                          extra: #"{"kind":"session","id":"\#(sid)","label":"Session"},"#)
+        check(DropIt.resultSession(second, second.links.last) == nil && DropIt.resultSession(second, second.links.first)?.id == sid,
+              "[result old item] the key speaks for the first session link only")
+        check(DropIt.resultSession(ping(line: "x", link: #"{"kind":"session","id":"","label":"S","provider":"claude"}"#), DropIt.Link(kind: "session", id: "", label: "S", provider: "claude")) == nil,
+              "[result provider] an empty id opens nothing")
+        check(DropIt.readerID(provider: "claude", id: sid) == "claude:" + sid && DropIt.readerID(provider: "codex", id: "Codex:" + sid) == "codex:" + sid,
+              "[reader id] provider:native, a provider prefix on the id dropped")
+        check(DropIt.resultFallback(unkeyed) == "sessions", "[result fallback] a session link with no named session: the Sessions list, as before")
+        let card = DropIt.item(json(#"{"id":"fi_2","kind":"followup","threadId":"t","createdAt":"2026-11-16T20:00:00.000Z","readAt":null,"source":"cos","line":"Done.","links":[{"kind":"card","id":"wid_1","label":"Q","domain":"quilt"}],"actions":[],"state":"live"}"#))!
+        check(DropIt.resultFallback(card) == "open_card", "[result fallback] a card link: the card")
+        check(DropIt.resultFallback(ping(line: "x", link: #"{"kind":"thread","id":"th_1","label":"T"}"#)) == "open_messages", "[result fallback] anything else: the chat")
+        // The card's heading
+        check(DropIt.cardTitle(withProvider) { p, i in p == "codex" && i == sid ? "Markt POS 2.0 build" : nil } == "Markt POS 2.0 build",
+              "[card title] a Reply ready card is headed by its session's name")
+        check(DropIt.cardTitle(withProvider) { _, _ in nil } == "Reply ready" && DropIt.cardTitle(withProvider) { _, _ in " \n " } == "Reply ready",
+              "[card title] no name known: Reply ready, as before")
+        check(DropIt.cardTitle(ping(line: "Codex finished the build.", link: #"{"kind":"session","id":"\#(sid)","label":"S","provider":"codex"}"#, title: "the build")) { _, _ in "Name" } == "the build",
+              "[card title] only a Reply ready card takes the session's name")
+        check(DropIt.cardTitle(unkeyed) { _, _ in "Name" } == "Reply ready", "[card title] no named session: Reply ready")
+        check(DropIt.cardTitle(withProvider) { _, _ in "**Bold**  `code`\nname" } == "Bold code name", "[card title] plain text: markdown marks dropped, whitespace folded")
+        let long = DropIt.cardTitle(withProvider) { _, _ in String(repeating: "a", count: 78) + " bcd" } ?? ""
+        check(long == String(repeating: "a", count: 78) + "\u{2026}" && long.count == 79, "[card title] over 80: 79 characters, trailing space dropped, an ellipsis")
+        check(DropIt.cardTitle(withProvider) { _, _ in String(repeating: "b", count: 80) }?.count == 80, "[card title] exactly 80 stays whole")
+        check(withProvider.title == "Reply ready", "[card title] the stored item keeps Reply ready")
+
         print("drop it p2 checks: \(passed) passed")
     }
 }

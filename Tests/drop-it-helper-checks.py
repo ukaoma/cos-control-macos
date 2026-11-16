@@ -196,6 +196,30 @@ with tempfile.TemporaryDirectory(prefix='cos-drop-it-', dir='/tmp') as tmp:
         state['body'] = {'items': [FEED_ITEM, {'id': 'bad'}, dict(FEED_ITEM, kind='broadcast')], 'version': 3, 'more': False}
         d = run('--op', 'feed')['details']
         check(len(d['items']) == 1 and d['version'] == 3 and d['more'] is False and 'key' not in d['items'][0], 'feed keeps good rows only, without their key')
+        # 0.5.401 (server 7.0.52): Open result. A session link's provider crosses (three providers, session links only); the key never
+        # does, only whether it is an agent ping's key naming the item's first session link.
+        SID = '6a0f3c2e-1b2d-4e5f-8a9b-0c1d2e3f4a5b'
+        def ping(links, key, source='cos'):
+            return dict(FEED_ITEM, kind='ping', source=source, title='Reply ready', line='Claude has a reply ready.', links=links, key=key,
+                        actions=[{'id': 'open_result', 'label': 'Open result'}])
+        session = {'kind': 'session', 'id': SID, 'label': 'Session'}
+        state['body'] = {'items': [ping([dict(session, provider='codex')], 'agent:' + SID + ':turn:' + 'f' * 64),
+                                   ping([dict(session, provider='grok')], 'x'), ping([dict(LINK, provider='claude')], 'x'),
+                                   ping([dict(session, provider=['claude'])], 'x')], 'version': 4, 'more': False}
+        d = run('--op', 'feed')['details']
+        links = [i['links'][0] for i in d['items']]
+        check(len(d['items']) == 4 and links[0] == dict(session, provider='codex'), 'a session link keeps its provider')
+        check(all('provider' not in l for l in links[1:]), 'a provider the reader does not serve, on a card link, or not a string, does not cross')
+        check(all('key' not in i for i in d['items']) and 'turn:' not in json.dumps(d), 'the key itself never crosses')
+        check(d['items'][0].get('keyNamesSession') is True and all('keyNamesSession' not in i for i in d['items'][1:]),
+              'keyNamesSession only when an agent key names the session link')
+        state['body'] = {'items': [ping([session], 'agent:' + SID + ':1793900000000'), ping([session], 'agent:' + SID + ':1', source='mac'),
+                                   ping([session], 'agent:' + SID), ping([session], 'agent:' + SID[:-1] + ':1'),
+                                   ping([dict(session, id='other-1'), session], 'agent:' + SID + ':1'), ping([session], 'resolution:' + SID + ':1')],
+                         'version': 5, 'more': False}
+        d = run('--op', 'feed')['details']
+        check([i.get('keyNamesSession', False) for i in d['items']] == [True, False, False, False, False, False],
+              'keyNamesSession: a COS agent key, its exact session id then a colon, on the first session link only')
         state['body'] = {'drops': [VIEW, {'id': 'nope'}], 'more': True, 'cardStates': 'read'}
         d = run('--op', 'history', stdin=b'{}')['details']
         check(len(d['drops']) == 1 and d['more'] is True and d['cardStates'] == 'read' and 'route' not in d['drops'][0], 'history keeps good drops, without route')

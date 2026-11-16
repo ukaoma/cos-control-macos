@@ -43,6 +43,26 @@ need(thread.endswith('        .frame(minWidth: 0, maxWidth: .infinity, minHeight
      "[jump sizing] only the outer stack fills height; the button row stays natural height")
 for text in re.findall(r'\.init\("REACH-\d\d", "([^"]*)", "([^"]*)"', catalog):
     need(not re.search("[—–→]|->", text[0] + text[1]), "[copy] no em dash, en dash or arrow: " + text[0])
+# 0.5.401 (server 7.0.52): Open result opens the session that replied. Before this build the Mac had no case for it at all.
+window = read("Sources/ActivityWindow.swift")
+opener = window.split("    func dropItOpen(_ item: DropIt.Item, _ action: DropIt.Action) {", 1)[1].split("\n    }\n", 1)[0]
+need(opener.count('if action.id == "open_result" { dropItOpenResult(item); return }') == 1
+     and opener.index('"open_result"') < opener.index("dropItFollow(action.id"), "[open result] the chat's Open result is routed before the plain opens")
+result = window.split("    func dropItOpenResult(_ item: DropIt.Item) {", 1)[1].split("\n    }\n", 1)[0]
+need(result.count("DropIt.resultSession(item, item.links.first(where: { $0.kind == \"session\" }))") == 1
+     and result.count("DropIt.readerID(provider: at.provider, id: at.id)") == 1, "[open result] the session comes from the shared rule, never a guess")
+need(result.count("select(.sessions)\n        dropItCameBack = DropIt.cameBack") == 1
+     and result.count("select(.sessions)\n                dropItCameBack = DropIt.cameBack") == 1,
+     "[open result back] both Sessions opens set the way back after select, which clears it")
+need("await model.loadClaudeSessions()" in result and "guard section == .sessions, !showingSettings else { return }" in result,
+     "[open result unlisted] one read of the list, and only while Sessions is still showing")
+need(window.count("cardTitle: { item in DropIt.cardTitle(item) { provider, id in dropItSessionName(provider: provider, id: id) } }") == 1
+     and chat.count("if let title = hooks.cardTitle(item) {") == 1 and chat.count("if let title = item.title {") == 0, "[card title] the chat's card heading goes through cardTitle")
+need('if kind == "session", let provider = raw["provider"] as? String, ["claude", "codex", "cursor"].contains(provider) { out["provider"] = provider }' in helper
+     and 'out["key"]' not in helper and helper.count('key.hasPrefix("agent:" + session + ":") { out["keyNamesSession"] = true }') == 1,
+     "[open result helper] the provider crosses, the key never does, only keyNamesSession")
+need('static let resultLine = #"\\A(Claude|Codex|Cursor) (?:has a reply ready\\.\\z|finished |stopped on )"#' in drop
+     and 'static let resultProviders: Set<String> = ["claude", "codex", "cursor"]' in drop, "[open result rule] the web's line and providers")
 import json
 whats = json.loads(read("Resources/WhatsNew.json")); plist = read("Resources/Info.plist"); log = read("CHANGELOG.md")
 # The bundled What's New is sanitized through AppUpdateWhatsNew.sectionLimit (8) before Views renders it.

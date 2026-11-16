@@ -19498,6 +19498,8 @@ final class COSControlHelper {
         var out: [String: Any] = ["kind": kind, "id": id, "label": label]
         if let domain = dropItPlain(raw["domain"], max: 64), !domain.isEmpty { out["domain"] = domain }
         if let created = dropItBool(raw["created"]) { out["created"] = created }
+        // 0.5.401 (server 7.0.52): a session link's provider, so Open result opens that session. Only the three the reader serves.
+        if kind == "session", let provider = raw["provider"] as? String, ["claude", "codex", "cursor"].contains(provider) { out["provider"] = provider }
         return out
     }
     static func dropItAction(_ value: Any?) -> [String: Any]? {
@@ -19520,6 +19522,11 @@ final class COSControlHelper {
                                   "actions": ((raw["actions"] as? [Any]) ?? []).prefix(8).compactMap(dropItAction)]
         if let title = dropItPlain(raw["title"], max: 200), !title.isEmpty { out["title"] = title }
         if let until = dropItStamp(raw["undoUntil"]) { out["undoUntil"] = until }
+        // 0.5.401: the key itself never crosses. Only whether it is an agent ping's key naming this item's first session link, which
+        // is how Open result matches an item stored before 7.0.52 (no provider on its link) to the session its line names.
+        if source == "cos", let key = raw["key"] as? String,
+           let session = (out["links"] as? [[String: Any]])?.first(where: { $0["kind"] as? String == "session" })?["id"] as? String,
+           key.hasPrefix("agent:" + session + ":") { out["keyNamesSession"] = true }
         return out
     }
 

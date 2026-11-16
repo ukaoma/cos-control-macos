@@ -82,6 +82,8 @@ enum DropIt {
         var id: String
         var label: String
         var domain: String?
+        /// 0.5.401 (server 7.0.52): a session link names its provider (claude, codex or cursor), so Open result opens that session.
+        var provider: String? = nil
     }
     struct PrepAction: Equatable, Hashable, Sendable {
         let title: String
@@ -112,6 +114,9 @@ enum DropIt {
         /// Its buttons work (live) or it was answered or superseded (done).
         var live: Bool
         var undoUntil: Date?
+        /// 0.5.401: the helper's word that the server's key (which never crosses) is an agent ping's key naming this item's first
+        /// session link. That is how an item stored before 7.0.52 (no provider on its link) is matched to the session its line names.
+        var keyNamesSession = false
         /// His own words: a drop, or the choice he tapped.
         var fromYou: Bool { kind == "drop" || kind == "answer" }
         /// Counted on the pinned row until read (the server's summary counts the same three).
@@ -180,7 +185,7 @@ enum DropIt {
     }
     static func link(_ value: JSONValue) -> Link? {
         guard let o = value.object, let kind = o["kind"]?.string, let id = o["id"]?.string, let label = o["label"]?.string else { return nil }
-        return Link(kind: kind, id: id, label: label, domain: o["domain"]?.string)
+        return Link(kind: kind, id: id, label: label, domain: o["domain"]?.string, provider: o["provider"]?.string)
     }
     static func item(_ value: JSONValue) -> Item? {
         guard let o = value.object, let id = o["id"]?.string, let kind = o["kind"]?.string, let thread = o["threadId"]?.string,
@@ -197,7 +202,7 @@ enum DropIt {
                         }
                         return Action(id: id, label: label, prep: prep)
                     },
-                    live: o["state"]?.string == "live", undoUntil: date(o["undoUntil"]))
+                    live: o["state"]?.string == "live", undoUntil: date(o["undoUntil"]), keyNamesSession: o["keyNamesSession"]?.bool == true)
     }
     static func drop(_ value: JSONValue?) -> Drop? {
         guard let o = value?.object, let id = o["id"]?.string, let text = o["text"]?.string, let source = o["source"]?.string,
@@ -317,6 +322,51 @@ enum DropIt {
         }
         return item.links.first { $0.kind == kind }
     }
+    // MARK: Open result (0.5.401, server 7.0.52; Miles 2026-11-16 14:49 and 14:52)
+
+    /// The providers whose sessions Open result opens: the ones the reader route serves (server SESSION_LINK_PROVIDERS).
+    static let resultProviders: Set<String> = ["claude", "codex", "cursor"]
+    /// The fixed lines the server writes on an agent ping (ping-sources.ts agentCandidate), whose first word is the provider.
+    static let resultLine = #"\A(Claude|Codex|Cursor) (?:has a reply ready\.\z|finished |stopped on )"#
+    static let replyReadyTitle = "Reply ready"
+
+    /// The session Open result opens, as (provider, id), or nil for today's tap. The link's own provider first; an item stored
+    /// before 7.0.52 has none, and then the provider word in the server's fixed line stands in, only on a COS item whose key names
+    /// that session. Never a guessed provider: a wrong one opens the wrong session or none. Same rule as the web (cos-chat.js).
+    static func resultSession(_ item: Item, _ link: Link?) -> (provider: String, id: String)? {
+        guard let link, !link.id.isEmpty else { return nil }
+        if let provider = link.provider { return resultProviders.contains(provider) ? (provider, link.id) : nil }
+        guard item.source == "cos", item.keyNamesSession, item.links.first(where: { $0.kind == "session" }) == link,
+              let match = item.line.range(of: resultLine, options: .regularExpression) else { return nil }
+        let word = item.line[match].prefix { $0 != " " }
+        return (word.lowercased(), link.id)
+    }
+    /// The `provider:native` id Control's Sessions rows use.
+    static func readerID(provider: String, id: String) -> String {
+        let native = id.range(of: #"\A(claude|codex|cursor):"#, options: [.regularExpression, .caseInsensitive]).map { String(id[$0.upperBound...]) } ?? id
+        return provider + ":" + native
+    }
+    /// What Open result does when no session can be named: today's tap. The session list, the card, or the chat.
+    static func resultFallback(_ item: Item) -> String {
+        if item.links.contains(where: { $0.kind == "session" }) { return "sessions" }
+        if item.links.contains(where: { $0.kind == "card" }) { return "open_card" }
+        return "open_messages"
+    }
+    /// A Reply ready card's heading: its session's name when this Mac's session list has it, else the item's own title. Shown
+    /// only: the stored item keeps "Reply ready", and the provider stays in the line under it. Plain text, at most 80 characters.
+    static func cardTitle(_ item: Item, sessionName: (_ provider: String, _ id: String) -> String?) -> String? {
+        guard item.title == replyReadyTitle,
+              let at = resultSession(item, item.links.first(where: { $0.kind == "session" })),
+              let raw = sessionName(at.provider, at.id) else { return item.title }
+        // The web's clip: whitespace runs fold to one space, then 79 characters, trailing space dropped, and an ellipsis.
+        let name = raw.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return item.title }
+        guard name.count > 80 else { return name }
+        let head = String(name.prefix(79))
+        return String(head[..<(head.lastIndex { $0 != " " }.map { head.index(after: $0) } ?? head.startIndex)]) + "\u{2026}"
+    }
+
     /// History's Open: the action its first link stands for, or nil to go back to the chat.
     static func openAction(for drop: Drop) -> String? {
         guard drop.state != "undone" else { return nil }
