@@ -11654,7 +11654,8 @@ extension ActivityWindow {
                 guard let provider = handoffStore.models.first(where: { $0.id == id })?.provider else { return [] }
                 return MessageReply.effortChoices(provider: provider, efforts: handoffStore.efforts)
             },
-            loadAskModels: { [handoffStore] in if handoffStore.models.isEmpty { await handoffStore.refresh() } })
+            loadAskModels: { [handoffStore] in if handoffStore.models.isEmpty { await handoffStore.refresh() } },
+            cardTitle: { item in DropIt.cardTitle(item) { provider, id in dropItSessionName(provider: provider, id: id) } })
     }
 
     /// An open action on a chat item: Work with the card selected, the session, Threads, Memories To review, or Messages. Each
@@ -11714,6 +11715,16 @@ extension ActivityWindow {
         selectedSessionID = row.id
         model.openClaudeSession(row)
         return true
+    }
+
+    /// The name a Reply ready card shows: the session's own name from this Mac's session lists, found by provider and id
+    /// (lead's final ruling 2026-11-16 15:3x; the server's title and line stay as they are). The same name the Mac's Sessions
+    /// list shows (display_label); a COS rename is not on the Mac's rows, as in Sessions.
+    private func dropItSessionName(provider: String, id: String) -> String? {
+        let wanted = DropIt.readerID(provider: provider, id: id)
+        let row = model.claudeSessions.first(where: { $0.provider == provider && ClaudeSession.sameSession($0.id, wanted) })
+            ?? model.petSessions.first(where: { $0.provider == provider && ClaudeSession.sameSession($0.id, wanted) })
+        return row?.name
     }
 
     /// History's Open: where the drop lives, or the chat when it lives nowhere now.

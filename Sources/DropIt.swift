@@ -326,9 +326,9 @@ enum DropIt {
 
     /// The providers whose sessions Open result opens: the ones the reader route serves (server SESSION_LINK_PROVIDERS).
     static let resultProviders: Set<String> = ["claude", "codex", "cursor"]
-    /// The fixed lines the server wrote on an agent ping before 7.0.52 (ping-sources.ts agentCandidate), whose first word is
-    /// the provider: the exact reply line on a Reply ready item, the finished and stopped lines on a task item. From 7.0.52 a
-    /// reply line reads "<session title> (Claude)", so a title starting "Claude finished " never names a provider here.
+    /// The fixed lines the server writes on an agent ping (ping-sources.ts agentCandidate), whose first word is the provider,
+    /// split by item kind: a Reply ready item only the exact reply line, a task item only the finished and stopped lines. A task
+    /// label is the session's words, so the split keeps them from ever naming a provider on the other kind (W1 matches it).
     static let resultReplyLine = #"\A(Claude|Codex|Cursor) has a reply ready\.\z"#
     static let resultTaskLine = #"\A(Claude|Codex|Cursor) (?:finished |stopped on )"#
     static let replyReadyTitle = "Reply ready"
@@ -355,6 +355,21 @@ enum DropIt {
         if item.links.contains(where: { $0.kind == "card" }) { return "open_card" }
         return "open_messages"
     }
+    /// A Reply ready card's heading: its session's name when this Mac's session list has it, else the item's own title. Shown
+    /// only: the stored item keeps "Reply ready", and the provider stays in the line under it. Plain text, at most 80 characters.
+    static func cardTitle(_ item: Item, sessionName: (_ provider: String, _ id: String) -> String?) -> String? {
+        guard item.title == replyReadyTitle,
+              let at = resultSession(item, item.links.first(where: { $0.kind == "session" })),
+              let raw = sessionName(at.provider, at.id) else { return item.title }
+        // The web's clip: whitespace runs fold to one space, then 79 characters, trailing space dropped, and an ellipsis.
+        let name = raw.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return item.title }
+        guard name.count > 80 else { return name }
+        let head = String(name.prefix(79))
+        return String(head[..<(head.lastIndex { $0 != " " }.map { head.index(after: $0) } ?? head.startIndex)]) + "\u{2026}"
+    }
+
     /// History's Open: the action its first link stands for, or nil to go back to the chat.
     static func openAction(for drop: Drop) -> String? {
         guard drop.state != "undone" else { return nil }
@@ -525,13 +540,6 @@ enum DropIt {
     static func rowLine(_ summary: Summary) -> String {
         let line = summary.lastLine.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
         return line.isEmpty ? rowEmpty : line
-    }
-    /// 0.5.401 (server 7.0.52): a Reply ready line ends with its provider, "<session title> (Claude)". The pinned row is one line,
-    /// cut at the tail, so the provider is split off and drawn whole after the cut title. nil suffix for every other line.
-    static func rowParts(_ line: String) -> (head: String, provider: String?) {
-        guard let range = line.range(of: #" \((Claude|Codex|Cursor)\)\.?\z"#, options: .regularExpression), range.lowerBound > line.startIndex
-        else { return (line, nil) }
-        return (String(line[..<range.lowerBound]), String(line[range]))
     }
     static func unreadLabel(_ count: Int) -> String? { count > 0 ? (count > 99 ? "99+" : String(count)) : nil }
 

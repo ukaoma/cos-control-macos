@@ -56,10 +56,12 @@ need(result.count("select(.sessions)\n        dropItCameBack = DropIt.cameBack")
      "[open result back] both Sessions opens set the way back after select, which clears it")
 need("await model.loadClaudeSessions()" in result and "guard section == .sessions, !showingSettings else { return }" in result,
      "[open result unlisted] one read of the list, and only while Sessions is still showing")
-need(chat.count("let row = DropIt.rowParts(DropIt.rowLine(store.summary))") == 1
-     and chat.count("if let provider = row.provider { Text(provider).lineLimit(1).fixedSize() }") == 1
-     and "Text(DropIt.rowLine(store.summary))" not in chat, "[row provider] the pinned row draws the provider whole after the cut title")
-need("cardTitle" not in chat and "cardTitle" not in window and "cardTitle" not in drop, "[card title] the server's line names the session; the Mac adds no heading of its own")
+need(window.count("cardTitle: { item in DropIt.cardTitle(item) { provider, id in dropItSessionName(provider: provider, id: id) } }") == 1
+     and chat.count("if let title = hooks.cardTitle(item) {") == 1 and chat.count("if let title = item.title {") == 0, "[card title] the chat's card heading goes through cardTitle")
+need("rowParts" not in chat and "rowParts" not in drop and chat.count("Text(DropIt.rowLine(store.summary))") == 1,
+     "[pinned row] unchanged from 0.5.400: the server's line stays, so nothing is split off")
+need(window.count("private func dropItSessionName(provider: String, id: String) -> String? {") == 1
+     and window.count("$0.provider == provider && ClaudeSession.sameSession($0.id, wanted)") == 2, "[card title] the name is found by provider and id")
 need('if kind == "session", let provider = raw["provider"] as? String, ["claude", "codex", "cursor"].contains(provider) { out["provider"] = provider }' in helper
      and 'out["key"]' not in helper and helper.count('key.hasPrefix("agent:" + session + ":") { out["keyNamesSession"] = true }') == 1,
      "[open result helper] the provider crosses, the key never does, only keyNamesSession")
