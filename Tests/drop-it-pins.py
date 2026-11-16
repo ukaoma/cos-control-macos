@@ -115,7 +115,7 @@ need("if flags.contains(.option), !flags.contains(.shift), let drop = parent.onO
 need("TextField(DropIt.placeholder" not in drop_views and "onAttach: { attachment in Task { await DropItIntake.take(attachment, store: store) } }" in drop_views,
      "file never text", "a file dropped or pasted on the words is an attachment, never its path as text")
 need(drop_views.count(".modifier(MeetingFilesDrop(enabled: true, targeted: $dropTargeted)") == 1, "drop zone", "the whole box is the drop target, the meeting Files box's own drop")
-comp = between(drop_views, "    private var composer: some View {", "    private func ask() {")
+comp = between(drop_views, "struct DropItComposerBox: View {", "    private func ask() {")
 need("if !store.attachments.isEmpty" in comp and "Button { addFiles() }" in comp and "DropItIntake.paste(NSPasteboard.general" in comp
      and comp.index("Button { addFiles() }") > comp.index(".modifier(MeetingFilesDrop("), "drop zone", "Add and Paste always show under the box; only the chips row is conditional")
 need("await WorkCardFileStore.stage(provider, policy: .meeting" in drop_views and "WorkCardFileStore.meetingPastePayload(pasteboard)" in drop_views
@@ -205,7 +205,7 @@ need("    var composerDraft = \"\"" in dropit_src and "@Published var composerDr
      "composerDraft is a plain property: a keystroke does not re-run every view of the store")
 # Every place the words go, and each reads them once (no view body, onReceive or $composerDraft subscription).
 sites = [(f, l.strip()) for f in ("Sources/DropItViews.swift", "Sources/MeetingPrepViews.swift", "Sources/ActivityWindow.swift")
-         for l in read(f).splitlines() if "composerDraft" in l]
+         for l in read(f).splitlines() if "composerDraft" in l and not l.strip().startswith("//")]
 need(len(sites) == 8 and not any("$composerDraft" in l or "onReceive" in l for _, l in sites), "typing lag",
      "composerDraft has its eight known writers and readers, none of them subscribed (found %d)" % len(sites))
 thread_src = views_src[views_src.index("    private var thread: some View {"):views_src.index("    private func rowView(")]
@@ -244,5 +244,30 @@ checks_src = read("Tests/DropItChecks.swift")
 need(all(t in checks_src for t in ("[poll quiet] two polls and two Ask read-backs", "[poll change] a change only inside an entry's reference",
                                    "[load earlier] after the catch-up, the older page loads", "[day now] the label for")),
      "chat at rest", "the models lane checks the quiet polls, real changes, Load earlier during a catch-up and the day labels")
+
+# 0.5.401 (typing lag): the message box is its own view and owns the words, so a keystroke re-runs the box, never the thread.
+pane_src = views_src[views_src.index("struct DropItChatPane: View {"):views_src.index("struct DropItComposerBox: View {")]
+box_src = views_src[views_src.index("struct DropItComposerBox: View {"):views_src.index("/// One file on the composer:")]
+need("@State private var draft" not in pane_src and "MeetingAskComposer(" not in pane_src and "dropTargeted" not in pane_src
+     and "pickedModel" not in pane_src, "box split", "the pane holds no words, drag or picker state, and no text view")
+need("DropItComposerBox(store: store, hooks: hooks, showPrepDrafts: $showPrepDrafts, initialDraft: initialDraft,\n"
+     "                                  initialTargeted: initialTargeted, sent: { jumpRequest += 1 })" in pane_src,
+     "box split", "the pane builds the box with the store, the hooks, the prep-drafts switch, the renders' words and the jump on send")
+need("    @State private var draft = \"\"" in box_src and "    @State private var dropTargeted = false" in box_src
+     and box_src.count("MeetingAskComposer(text: $draft,") == 1 and views_src.count("MeetingAskComposer(") == 1,
+     "box split", "the box owns the words and the drag, and is the only text view in the chat")
+need(box_src.count("{ sent(); if draft == words { draft = \"\" } }") == 2 and "jumpRequest" not in box_src,
+     "box split", "Ask and Drop clear only the words they sent, and jump the chat once, through sent")
+need(".onChange(of: draft) { _, value in store.composerDraft = value }" in box_src and ".onDisappear { store.composerDraft = draft }" in box_src
+     and "if draft.isEmpty { draft = initialDraft.isEmpty ? store.composerDraft : initialDraft }" in box_src
+     and "if let ordinary = prep.close() { store.composerDraft = ordinary.text }" in pane_src
+     and "ordinary: .init(text: store.composerDraft, attachments: store.attachments)" in pane_src,
+     "box split", "the words go through the store: every key in, back when the box appears (prep closing included), and to prep from it")
+need(".onDisappear { store.closed() }" in pane_src, "box split", "closing the chat still resets its N new line")
+paint_src = read("Tests/DropItTypingPaint.swift"); paint_sh = read("Tests/run-drop-it-typing-paint.sh")
+need(all(t in paint_src for t in ("[focus] one message box across keys, polls, a rebuild, a file and dictation", "[dictation] text set the way Mac dictation sets it",
+                                  "[send] words typed while the Ask was starting stay in the box", "[draft] the box comes back with the store's words"))
+     and 'anchor = "    private var thread: some View {\\n"' in paint_sh and "cmp -s" in paint_sh and "run-drop-it-typing-paint" not in run_sh,
+     "box split", "the hand-run paint harness keeps its focus, dictation, send and draft checks, its pass counter and its render comparison")
 
 print("drop it pins: %d passed" % passed)

@@ -171,17 +171,13 @@ struct DropItChatPane: View {
     var initialDraft = ""
     /// The renders' drag in progress over the box (false in the app until a drag enters).
     var initialTargeted = false
-    @State private var draft = ""
     @State private var showPrepDrafts = false
     @State private var moving: String?
     @State private var movePick: String?
     @State private var moveSearch = ""
-    @State private var dropTargeted = false
     @State private var followsLatest = true
     @State private var positioned = false
     @State private var jumpRequest = 0
-    @AppStorage(DropIt.modelKey) private var pickedModel = ""
-    @AppStorage(DropIt.effortKey) private var pickedEffort = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -190,12 +186,16 @@ struct DropItChatPane: View {
             thread
             if prep.isOpen {
                 ScrollView { MeetingPrepComposer(store: prep) {
-                    if let ordinary = prep.close() { draft = ordinary.text; store.composerDraft = ordinary.text }
+                    // The box comes back when prep closes and takes these words (DropItComposerBox's onAppear).
+                    if let ordinary = prep.close() { store.composerDraft = ordinary.text }
                 } }
                 .frame(minHeight: 260, idealHeight: 440, maxHeight: 560)
             } else {
                 if showPrepDrafts { prepDrafts }
-                composer
+                // 0.5.401 (typing lag): the box is its own view and owns the words, so a keystroke re-runs the box alone,
+                // never this pane's thread. Ask and Drop jump the thread to the latest through `sent`.
+                DropItComposerBox(store: store, hooks: hooks, showPrepDrafts: $showPrepDrafts, initialDraft: initialDraft,
+                                  initialTargeted: initialTargeted, sent: { jumpRequest += 1 })
             }
         }
         .background(TodayInk.page)
@@ -219,17 +219,12 @@ struct DropItChatPane: View {
             }
         }
         .task(id: prep.launch?.id) {
+            // The box keeps store.composerDraft current on every key (it does not publish).
             if let launch = prep.launch, !prep.isOpen {
-                store.composerDraft = draft
-                await prep.open(launch, ordinary: .init(text: draft, attachments: store.attachments))
+                await prep.open(launch, ordinary: .init(text: store.composerDraft, attachments: store.attachments))
             }
         }
-        .onChange(of: draft) { _, value in store.composerDraft = value }
-        .onDisappear { store.composerDraft = draft; store.closed() }
-        .onAppear {
-            if draft.isEmpty { draft = initialDraft.isEmpty ? store.composerDraft : initialDraft }
-            if initialTargeted { dropTargeted = true }
-        }
+        .onDisappear { store.closed() }
     }
 
     private var prepDrafts: some View {
@@ -569,140 +564,6 @@ struct DropItChatPane: View {
         .padding(.top, 10)
     }
 
-    // MARK: The composer: Ask and Drop (0.5.371 option A), with attachments
-
-    /// The approved mock's row A: the box with the words and two buttons, Ask (filled) and Drop (outlined). The whole box is the
-    /// drop target for files, as a meeting's Files box is (MeetingFilesDrop, on the box, never an overlay), and the text view is
-    /// the meeting composer's (MeetingAskComposer), so a file dropped or pasted on the words becomes an attachment and never its
-    /// path as text. Add and Paste sit under the box and never collapse away.
-    private var composer: some View {
-        let askReady = DropIt.askBlock(text: draft, files: store.attachments) == nil && !store.asking && !store.sending
-        let dropReady = DropIt.cleaned(draft) != nil && !store.asking && !store.sending
-        let models = hooks.askModels()
-        let selected = MessageReply.model(picked: pickedModel.isEmpty ? nil : pickedModel, menu: models)
-        let efforts = selected.map { hooks.askEfforts($0) } ?? []
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                if let selected {
-                    COSDropdown("Model", selection: Binding(get: { selected }, set: { pickedModel = $0; pickedEffort = "" }),
-                                options: models.map { COSDropdownOption($0.id, $0.label) })
-                        .fixedSize().accessibilityLabel("Model for COS Ask")
-                }
-                if !efforts.isEmpty {
-                    COSDropdown("Effort", selection: $pickedEffort,
-                                options: [COSDropdownOption("", "Default")] + efforts.map { COSDropdownOption($0.value, $0.label) })
-                        .fixedSize().accessibilityLabel("Effort for COS Ask")
-                }
-                Spacer(minLength: 0)
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                // 0.5.372: mid drag, the "Drop to attach" slot sits at the end of the chip row, where the file will land, instead of
-                // an overlay on the box (0.5.371's covered the second chip's size). With no files yet the row appears for the drag.
-                if !store.attachments.isEmpty || dropTargeted {
-                    ScrollViewReader { reader in
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(store.attachments) { file in DropItFileChip(file: file, remove: { store.removeAttachment(file.id) }, retry: { store.retryAttachment(file.id) }) }
-                                if dropTargeted { DropItDropSlot().id(DropItDropSlot.anchor) }
-                            }
-                            .padding(.vertical, 2)
-                        }
-                        .onChange(of: dropTargeted) { _, on in if on { reader.scrollTo(DropItDropSlot.anchor, anchor: .trailing) } }
-                        .onAppear { if dropTargeted { reader.scrollTo(DropItDropSlot.anchor, anchor: .trailing) } }
-                    }
-                }
-                HStack(alignment: .center, spacing: 8) {
-                    MeetingAskComposer(text: $draft, placeholder: DropIt.placeholder, onSubmit: ask,
-                                       onAttach: { attachment in Task { await DropItIntake.take(attachment, store: store) } },
-                                       onOptionSubmit: drop, fontSize: 14)
-                        .padding(.vertical, 7)
-                        .accessibilityLabel("Message to COS")
-                    if hooks.dictationOn {
-                        Button(action: hooks.dictate) {
-                            Image(systemName: "mic").font(.system(size: 14)).foregroundStyle(TodayInk.grey).frame(width: 30, height: 30)
-                        }
-                        .buttonStyle(.plain).help(DropIt.dictateHelp).accessibilityLabel(DropIt.dictateHelp)
-                    }
-                    Button(store.asking ? DropIt.askingLine : DropIt.askLabel, action: ask)
-                        .buttonStyle(DropItComposerButtonStyle(filled: true, ready: askReady))
-                        .disabled(!askReady)
-                        .help("Return")
-                    Button(store.sending ? DropIt.sendingLine : DropIt.dropLabel, action: drop)
-                        .buttonStyle(DropItComposerButtonStyle(filled: false, ready: dropReady))
-                        .disabled(!dropReady)
-                        .help("Option-Return")
-                }
-            }
-            .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(dropTargeted ? TodayInk.qopen : TodayInk.panel))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(dropTargeted ? TodayInk.accent : TodayInk.btnBorder, lineWidth: dropTargeted ? 1.5 : 1))
-            // Files only, on the box itself (an overlay drop destination never fires, 0.5.246).
-            .modifier(MeetingFilesDrop(enabled: true, targeted: $dropTargeted) { providers in
-                Task { await DropItIntake.take(.providers(providers), store: store) }
-            })
-            if let line = store.line, store.loaded || !store.attachments.isEmpty {
-                Text(line).font(COSType.body(12)).foregroundStyle(TodayInk.hot).fixedSize(horizontal: false, vertical: true)
-            }
-            HStack(spacing: 10) {
-                Button { addFiles() } label: { Label(DropIt.addLabel, systemImage: "paperclip") }
-                    .buttonStyle(TodayLinkStyle(color: TodayInk.grey, size: 12))
-                    .help(DropIt.attachHelp).accessibilityLabel(DropIt.attachHelp)
-                    .disabled(store.attachments.count >= DropIt.maxAttachments)
-                Button { Task { await DropItIntake.paste(NSPasteboard.general, store: store) } } label: { Label(DropIt.pasteLabel, systemImage: "doc.on.clipboard") }
-                    .buttonStyle(TodayLinkStyle(color: TodayInk.grey, size: 12))
-                    .disabled(store.attachments.count >= DropIt.maxAttachments)
-                Text(DropIt.footReturn)
-                Spacer(minLength: 12)
-                Button("Prep drafts") { showPrepDrafts.toggle() }
-                    .buttonStyle(TodayLinkStyle(color: TodayInk.grey, size: 12)).disabled(store.asking || store.sending)
-                if let plan = hooks.planForWork {
-                    Button("Plan for Work") { plan(draft) }
-                        .buttonStyle(TodayLinkStyle(color: TodayInk.grey, size: 12))
-                        .disabled(store.asking || store.sending || !store.attachments.isEmpty)
-                        .help("Choose an existing Work card and review a proposal. Uploaded chat files stay in this composer; add them to the Work card before planning.")
-                }
-                Text(DropIt.footNothingOut)
-            }
-            .lineLimit(1)
-            .font(COSType.body(11.5)).foregroundStyle(TodayInk.grey).padding(.horizontal, 4)
-        }
-        .frame(maxWidth: 760)
-        .padding(.horizontal, 28).padding(.top, 10).padding(.bottom, 14)
-        .frame(maxWidth: .infinity)
-        .background(TodayInk.page)
-        .overlay(alignment: .top) { Rectangle().fill(TodayInk.rowBorder).frame(height: 1) }
-    }
-
-    /// Return: Ask, with the files.
-    private func ask() {
-        // store.ask says why when the files are not up yet; an empty box does nothing.
-        guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !store.asking, !store.sending else { return }
-        let words = draft
-        Task {
-            // The box keeps the words until the run has started.
-            if await store.ask(words) { jumpRequest += 1; if draft == words { draft = "" } }
-        }
-    }
-
-    /// Option-Return: Drop. With files, only on a server that takes them (store.send says why not).
-    private func drop() {
-        guard DropIt.cleaned(draft) != nil, !store.sending, !store.asking else { return }
-        let words = draft
-        Task {
-            // The box keeps the words until the server has them.
-            if await store.send(words) != nil { jumpRequest += 1; if draft == words { draft = "" } }
-        }
-    }
-
-    /// Add: files, several at once, from the open panel. Dragging is never required.
-    private func addFiles() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true; panel.canChooseDirectories = false; panel.allowsMultipleSelection = true
-        panel.prompt = "Attach"; panel.message = "Choose photos, video, PDFs or documents to send with your message."
-        guard panel.runModal() == .OK else { return }
-        store.attach(panel.urls.map { ($0, $0.lastPathComponent) })
-    }
-
     @ViewBuilder
     private func sharedRow(_ item: DropIt.Item) -> some View {
         if let entry = store.threadEntries.first(where: { $0.id == item.id }) {
@@ -829,6 +690,167 @@ struct DropItChatPane: View {
         case "failed", "refused", "canceled", "interrupted": "Did not finish"
         default: "Answering"
         }
+    }
+}
+
+// MARK: The composer: Ask and Drop (0.5.371 option A), with attachments
+
+/// 0.5.401 (Miles 2026-11-16, "typing is really slow"): the chat's message box as its own view. It owns the words, the drag
+/// over it and the model pickers, so a keystroke re-runs this box alone, never the chat's thread (before, the words were the
+/// pane's state and every key rebuilt every card). Same look and behaviour as 0.5.400's box.
+struct DropItComposerBox: View {
+    @ObservedObject var store: DropItStore
+    var hooks = DropItComposerHooks()
+    @Binding var showPrepDrafts: Bool
+    /// The renders' typed words and drag (the box starts empty, with no drag, in the app).
+    var initialDraft = ""
+    var initialTargeted = false
+    /// An Ask or a Drop went: the chat jumps to the latest.
+    var sent: () -> Void = {}
+    @State private var draft = ""
+    @State private var dropTargeted = false
+    @AppStorage(DropIt.modelKey) private var pickedModel = ""
+    @AppStorage(DropIt.effortKey) private var pickedEffort = ""
+
+
+    /// The approved mock's row A: the box with the words and two buttons, Ask (filled) and Drop (outlined). The whole box is the
+    /// drop target for files, as a meeting's Files box is (MeetingFilesDrop, on the box, never an overlay), and the text view is
+    /// the meeting composer's (MeetingAskComposer), so a file dropped or pasted on the words becomes an attachment and never its
+    /// path as text. Add and Paste sit under the box and never collapse away.
+    var body: some View {
+        let askReady = DropIt.askBlock(text: draft, files: store.attachments) == nil && !store.asking && !store.sending
+        let dropReady = DropIt.cleaned(draft) != nil && !store.asking && !store.sending
+        let models = hooks.askModels()
+        let selected = MessageReply.model(picked: pickedModel.isEmpty ? nil : pickedModel, menu: models)
+        let efforts = selected.map { hooks.askEfforts($0) } ?? []
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                if let selected {
+                    COSDropdown("Model", selection: Binding(get: { selected }, set: { pickedModel = $0; pickedEffort = "" }),
+                                options: models.map { COSDropdownOption($0.id, $0.label) })
+                        .fixedSize().accessibilityLabel("Model for COS Ask")
+                }
+                if !efforts.isEmpty {
+                    COSDropdown("Effort", selection: $pickedEffort,
+                                options: [COSDropdownOption("", "Default")] + efforts.map { COSDropdownOption($0.value, $0.label) })
+                        .fixedSize().accessibilityLabel("Effort for COS Ask")
+                }
+                Spacer(minLength: 0)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                // 0.5.372: mid drag, the "Drop to attach" slot sits at the end of the chip row, where the file will land, instead of
+                // an overlay on the box (0.5.371's covered the second chip's size). With no files yet the row appears for the drag.
+                if !store.attachments.isEmpty || dropTargeted {
+                    ScrollViewReader { reader in
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(store.attachments) { file in DropItFileChip(file: file, remove: { store.removeAttachment(file.id) }, retry: { store.retryAttachment(file.id) }) }
+                                if dropTargeted { DropItDropSlot().id(DropItDropSlot.anchor) }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                        .onChange(of: dropTargeted) { _, on in if on { reader.scrollTo(DropItDropSlot.anchor, anchor: .trailing) } }
+                        .onAppear { if dropTargeted { reader.scrollTo(DropItDropSlot.anchor, anchor: .trailing) } }
+                    }
+                }
+                HStack(alignment: .center, spacing: 8) {
+                    MeetingAskComposer(text: $draft, placeholder: DropIt.placeholder, onSubmit: ask,
+                                       onAttach: { attachment in Task { await DropItIntake.take(attachment, store: store) } },
+                                       onOptionSubmit: drop, fontSize: 14)
+                        .padding(.vertical, 7)
+                        .accessibilityLabel("Message to COS")
+                    if hooks.dictationOn {
+                        Button(action: hooks.dictate) {
+                            Image(systemName: "mic").font(.system(size: 14)).foregroundStyle(TodayInk.grey).frame(width: 30, height: 30)
+                        }
+                        .buttonStyle(.plain).help(DropIt.dictateHelp).accessibilityLabel(DropIt.dictateHelp)
+                    }
+                    Button(store.asking ? DropIt.askingLine : DropIt.askLabel, action: ask)
+                        .buttonStyle(DropItComposerButtonStyle(filled: true, ready: askReady))
+                        .disabled(!askReady)
+                        .help("Return")
+                    Button(store.sending ? DropIt.sendingLine : DropIt.dropLabel, action: drop)
+                        .buttonStyle(DropItComposerButtonStyle(filled: false, ready: dropReady))
+                        .disabled(!dropReady)
+                        .help("Option-Return")
+                }
+            }
+            .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(dropTargeted ? TodayInk.qopen : TodayInk.panel))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(dropTargeted ? TodayInk.accent : TodayInk.btnBorder, lineWidth: dropTargeted ? 1.5 : 1))
+            // Files only, on the box itself (an overlay drop destination never fires, 0.5.246).
+            .modifier(MeetingFilesDrop(enabled: true, targeted: $dropTargeted) { providers in
+                Task { await DropItIntake.take(.providers(providers), store: store) }
+            })
+            if let line = store.line, store.loaded || !store.attachments.isEmpty {
+                Text(line).font(COSType.body(12)).foregroundStyle(TodayInk.hot).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 10) {
+                Button { addFiles() } label: { Label(DropIt.addLabel, systemImage: "paperclip") }
+                    .buttonStyle(TodayLinkStyle(color: TodayInk.grey, size: 12))
+                    .help(DropIt.attachHelp).accessibilityLabel(DropIt.attachHelp)
+                    .disabled(store.attachments.count >= DropIt.maxAttachments)
+                Button { Task { await DropItIntake.paste(NSPasteboard.general, store: store) } } label: { Label(DropIt.pasteLabel, systemImage: "doc.on.clipboard") }
+                    .buttonStyle(TodayLinkStyle(color: TodayInk.grey, size: 12))
+                    .disabled(store.attachments.count >= DropIt.maxAttachments)
+                Text(DropIt.footReturn)
+                Spacer(minLength: 12)
+                Button("Prep drafts") { showPrepDrafts.toggle() }
+                    .buttonStyle(TodayLinkStyle(color: TodayInk.grey, size: 12)).disabled(store.asking || store.sending)
+                if let plan = hooks.planForWork {
+                    Button("Plan for Work") { plan(draft) }
+                        .buttonStyle(TodayLinkStyle(color: TodayInk.grey, size: 12))
+                        .disabled(store.asking || store.sending || !store.attachments.isEmpty)
+                        .help("Choose an existing Work card and review a proposal. Uploaded chat files stay in this composer; add them to the Work card before planning.")
+                }
+                Text(DropIt.footNothingOut)
+            }
+            .lineLimit(1)
+            .font(COSType.body(11.5)).foregroundStyle(TodayInk.grey).padding(.horizontal, 4)
+        }
+        .frame(maxWidth: 760)
+        .padding(.horizontal, 28).padding(.top, 10).padding(.bottom, 14)
+        .frame(maxWidth: .infinity)
+        .background(TodayInk.page)
+        .overlay(alignment: .top) { Rectangle().fill(TodayInk.rowBorder).frame(height: 1) }
+        // The words reach the store on every key without publishing it (composerDraft is a plain property), for prep and for
+        // the chat's return; they come back from it when the box appears (opening the chat, or prep closing).
+        .onChange(of: draft) { _, value in store.composerDraft = value }
+        .onDisappear { store.composerDraft = draft }
+        .onAppear {
+            if draft.isEmpty { draft = initialDraft.isEmpty ? store.composerDraft : initialDraft }
+            if initialTargeted { dropTargeted = true }
+        }
+    }
+
+    /// Return: Ask, with the files.
+    private func ask() {
+        // store.ask says why when the files are not up yet; an empty box does nothing.
+        guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !store.asking, !store.sending else { return }
+        let words = draft
+        Task {
+            // The box keeps the words until the run has started.
+            if await store.ask(words) { sent(); if draft == words { draft = "" } }
+        }
+    }
+
+    /// Option-Return: Drop. With files, only on a server that takes them (store.send says why not).
+    private func drop() {
+        guard DropIt.cleaned(draft) != nil, !store.sending, !store.asking else { return }
+        let words = draft
+        Task {
+            // The box keeps the words until the server has them.
+            if await store.send(words) != nil { sent(); if draft == words { draft = "" } }
+        }
+    }
+
+    /// Add: files, several at once, from the open panel. Dragging is never required.
+    private func addFiles() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true; panel.canChooseDirectories = false; panel.allowsMultipleSelection = true
+        panel.prompt = "Attach"; panel.message = "Choose photos, video, PDFs or documents to send with your message."
+        guard panel.runModal() == .OK else { return }
+        store.attach(panel.urls.map { ($0, $0.lastPathComponent) })
     }
 }
 
