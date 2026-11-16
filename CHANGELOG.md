@@ -1,3 +1,12 @@
+## 0.5.401 (build 455): Open result opens the session; typing in the COS chat keeps up
+
+- Open result on a COS chat card opens the session that replied in Sessions, with the existing way back to the chat. It never worked on the Mac before: the button has had no handler since Control 0.5.370.
+- The session comes from the provider on the card's session link, which the matched server now sends. A card stored earlier uses the provider word in its fixed line only when the server's key names that session; anything else opens the Sessions list. Never a guess.
+- A Reply ready card is headed by the session's name from this Mac's session lists, or Reply ready without one. The server's title and line are unchanged.
+- The helper passes a session link's provider (Claude, Codex or Cursor). The feed item's key still never reaches the app; only whether it names the card's session.
+- Typing in the COS chat rebuilds the thread once per key instead of twice, with one shared time formatter (median 159.89 ms to 1.53 ms of thread work per key at 320 items).
+- An open COS chat writes only real changes from its polls, so a poll that changed nothing redraws nothing.
+
 ## 0.5.400 (build 454): Turning phone approvals on keeps enrolled phones
 
 Matched with server 7.0.51. Install Control first, then the server.
