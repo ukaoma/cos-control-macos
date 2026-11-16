@@ -155,7 +155,9 @@ check(helper.count('try requireKeyLanesDowngradeSafe(targetVersion: prior.versio
       'rollback refuses a server below 6.80.0 while keys are saved, before anything changes')
 check('static let downgradeBlocked = "Remove your saved keys first."' in status and 'static let downgradeBlockedLine = "Remove your saved keys first."' in core,
       'Control matches the helper refusal by the same words')
-check('KeyLanesStore.shared.noteInstallRefusal(error.localizedDescription, command: command, arguments: arguments)' in model[model.index('    func perform(_ command: String, arguments: [String] = []) {'):model.index('    func installCurrentRelease() {')]
+perform_declarations = re.findall(r'^    func perform\(_ command: String,[^\n]*\) \{$', model, re.M)
+check(len(perform_declarations) == 1, 'the generic helper operation has one declaration')
+check('KeyLanesStore.shared.noteInstallRefusal(error.localizedDescription, command: command, arguments: arguments)' in model[model.index(perform_declarations[0]):model.index('    func installCurrentRelease() {')]
       .split('} catch {')[1], 'a refused install is handed to the key row')
 check('if let install = store.takeBlockedInstall() { model.perform(install[0], arguments: Array(install.dropFirst())) }' in confirm_saved,
       'after removal the refused install runs again')

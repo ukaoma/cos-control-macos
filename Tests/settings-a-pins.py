@@ -122,7 +122,9 @@ pin("restartHeldRow = id\n            return" in views and "held: restartHeldRow
     "a click that finds running work draws the row again with its note, and the note goes with the work")
 pin(views.count("hubFailureNote(state)") == 4 and "state.failed ? \"\" : state.note" in views and "SettingsHubNote(text: note, tone: .warning)" in views,
     "a failed Apply is its own amber line in the hub, under each of the four hub row shapes")
-perform = body(model, "    func perform(_ command: String, arguments: [String] = []) {", "    func installCurrentRelease()")
+perform_declarations = re.findall(r"^    func perform\(_ command: String,[^\n]*\) \{$", model, re.M)
+pin(len(perform_declarations) == 1, "the generic helper operation has one declaration")
+perform = body(model, perform_declarations[0], "    func installCurrentRelease()")
 pin("restartApplyFailure = nil" in perform.split("Task {")[0] and perform.rindex("await refresh(quiet: true)") < perform.index("self.restartApplyFailure = RestartApplyFailure"),
     "a failure is recorded after the status re-read, and cleared when the next command starts")
 pin("RestartApply.row(forCommand: command) != nil" in perform, "only the nine rows' commands record a failure")
