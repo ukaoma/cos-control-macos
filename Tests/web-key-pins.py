@@ -669,6 +669,20 @@ bad = [gen_run(five | {"/fonts/DMSans.ttf"}), gen_run(five | fonts | {"/extra.js
 need(all(code_ != 0 and unchanged for code_, unchanged, _, _ in bad),
      "pin row generator: other sets", "one font, an extra file, a missing file, or a mix refuses and writes nothing")
 
+# Q1 (2026-11-16): release notes may name a server version only if this Control pins it. The lead What's New section and the
+# top CHANGELOG entry name "server X.Y.Z"; each such version needs its row in Resources/web-key-assets.json, so the 0.5.400
+# copy ("accepts the new look in server 7.0.51") can never ship without the 7.0.51 row.
+import json as _json2
+_whats = _json2.loads((root / "Resources/WhatsNew.json").read_text(encoding="utf-8"))
+_lead = _whats["whatsNew"]["sections"][0]
+_lead_text = " ".join(_lead["items"]) + " " + _whats["whatsNew"]["summary"].split("Plus everything in")[0]
+_log = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+_top = _log.split("\n## ", 1)[0]
+_named = set(re.findall(r"server ([0-9]+\.[0-9]+\.[0-9]+)", _lead_text + " " + _top))
+_rows = set(_json2.loads((root / "Resources/web-key-assets.json").read_text(encoding="utf-8"))["releases"])
+need(_lead["title"] == _whats["version"] and _named and _named <= _rows,
+     "release notes name only pinned servers", f"servers named in the {_whats['version']} notes without a pin row: {sorted(_named - _rows)}")
+
 if failed:
     sys.exit(f"web key pins: {len(failed)} failed")
 print("web key pins: all passed")
