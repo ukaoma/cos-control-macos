@@ -72,7 +72,7 @@ enum Served {
     switch served {
     case .off: status = ["enabled": false, "origin": origin]
     case .offReady(let issued):
-        status = ["ok": true, "enabled": false, "mode": "off", "signerBindFixVersion": 1,
+        status = ["ok": true, "enabled": false, "mode": "off", "activationProtocol":"cos-web-authority-on/1","activationEpoch":1,"signerBindFixVersion": 1,
                   "signerBind": ["scope": "tailnet", "addresses": ["100.64.0.10"], "reason": NSNull(), "listening": false],
                   "certDisclosure": ["issued": issued, "publicName": host]]
     case .on(let tls):
@@ -221,7 +221,7 @@ struct PhoneCard: View {
         off.setPhoneApprovals(on: true, phone: nil, run: record)
         precondition(sent.isEmpty && !off.busy && !pending.busy && !ready0.busy, "phone approvals on: nothing without the fix or the disclosure")
         ready0.setPhoneApprovals(on: true, phone: iphone, disclosedName: host, run: record)
-        precondition(sent == [["set-phone-approvals", "on", iphone.ipv4, "--disclosed-name", host]], "phone approvals on: sent with the agreed name")
+        precondition(sent == [["set-phone-approvals", "on", iphone.ipv4]], "phone approvals on: sent with the agreed name")
         sent = []
         pending.setPhoneApprovals(on: false, phone: nil, run: record)
         precondition(sent == [["set-phone-approvals", "off"]] && !pending.busy, "phone approvals off stays reachable: setPhoneApprovals sends off")

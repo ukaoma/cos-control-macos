@@ -2114,7 +2114,7 @@ final class ControllerModel: ObservableObject {
     }
     @Published var restartApplyFailure: RestartApplyFailure?   // set by perform; the render fixtures set it too
 
-    func perform(_ command: String, arguments: [String] = []) {
+    func perform(_ command: String, arguments: [String] = [], stdinData: Data? = nil) {
         guard !busy else { return }
         busy = true
         operationProgress = "Starting \(command.replacingOccurrences(of: "-", with: " "))…"
@@ -2132,7 +2132,7 @@ final class ControllerModel: ObservableObject {
                 operationProgress = nil
             }
             do {
-                let response = try await helper.run([command] + arguments + identity) { [weak self] message in
+                let response = try await helper.run([command] + arguments + identity, stdinData: stdinData) { [weak self] message in
                     Task { @MainActor in self?.operationProgress = message }
                 }
                 notice = response.message
@@ -2276,7 +2276,21 @@ final class ControllerModel: ObservableObject {
     /// this method without a helper; the app passes nothing and the call goes to perform.
     func setPhoneApprovals(on: Bool, phone: PhoneApprovalsSwitch.Phone?, disclosedName: String? = nil, run: ((String, [String]) -> Void)? = nil) {
         guard let arguments = PhoneApprovalsSwitch.request(on: on, phone: phone, readiness: webKey.onReadiness, disclosedName: disclosedName) else { return }
-        if let run { run("set-phone-approvals", arguments) } else { perform("set-phone-approvals", arguments: arguments) }
+        if let run { run("set-phone-approvals", arguments); return }
+        guard on else { perform("set-phone-approvals", arguments: arguments); return }
+        guard !busy, let phone, let disclosedName else { return }
+        busy = true; error = nil; notice = nil
+        operationProgress = "Confirm phone approvals with Touch ID…"
+        Task {
+            do {
+                let body = try await webKey.signActivation(phone: phone, disclosedName: disclosedName)
+                busy = false
+                perform("set-phone-approvals", arguments: arguments, stdinData: body)
+            } catch {
+                busy = false; operationProgress = nil
+                self.error = "Touch ID did not authorize these phone approvals, or the server checks changed. Nothing was turned on. Try again."
+            }
+        }
     }
 
     // ── Morning brief (server 6.43.0) ──

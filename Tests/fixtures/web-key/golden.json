@@ -4,6 +4,7 @@
   "signerTlsReasons": [
     "ok",
     "pending",
+    "authority_activation_required",
     "tailnet_name_unknown",
     "tailnet_https_certs_off",
     "cert_domain_mismatch",

@@ -317,19 +317,19 @@ need(no_constant and "UserDefaults" not in switch_src and "UserDefaults" not in 
 need('static let requiredFixVersion: Int64 = 1' in readiness_src and 'static let tailnetScope = "tailnet"' in readiness_src
      and 'WebKeyServerMode.int(body["signerBindFixVersion"])' in readiness_src
      and 'var bindFixed: Bool { (fixVersion ?? 0) >= Self.requiredFixVersion && bindScope == Self.tailnetScope }' in readiness_src
-     and 'var canTurnOn: Bool { bindFixed && publicName != nil }' in readiness_src
+     and 'var canTurnOn: Bool { bindFixed && publicName != nil && activationProtocol == WebKeyActivationStatement.version && activationEpoch != nil }' in readiness_src
      and 'certIssued: cert?["issued"] as? Bool == true' in readiness_src,
      "phone on needs the server fix", "the readiness reads the fix version strictly, the exact scope word, and needs the public name")
-need('var canTurnOn: Bool { bindFixed && publicName != nil }' in readiness_src, "phone on needs the public name", "the app never offers On without the exact public name")
+need('var canTurnOn: Bool { bindFixed && publicName != nil && activationProtocol == WebKeyActivationStatement.version && activationEpoch != nil }' in readiness_src, "phone on needs the public name", "the app never offers On without the exact public name")
 # The app's gates: mount (turn-on only with shown, Off whatever the server says), toggle, the one sender.
-need("if serverSupports(serverVersion) && (on || pendingOff) { return true }" in mounted_fn
+need("if on || pendingOff { return true }" in mounted_fn
      and "return rowDrawn && shown(serverVersion: serverVersion, readiness: readiness)" in mounted_fn
      and "serverSupports(serverVersion) && readiness?.canTurnOn == true" in shown_fn
      and "pendingOff: DefaultsPhoneApprovalsPendingStore().load() != nil, readiness: state.onReadiness) {" in mount_view
      and "guard !on || (readiness?.canTurnOn == true && readiness?.disclosed(disclosedName) == true) else { return nil }" in request_fn
      and sender.count("PhoneApprovalsSwitch.request(on: on, phone: phone, readiness: webKey.onReadiness, disclosedName: disclosedName)") == 1
      and "PhoneApprovalsSwitch.arguments(" not in sender
-     and sources.count('"set-phone-approvals"') == 2 and sender.count('"set-phone-approvals"') == 2
+     and sources.count('"set-phone-approvals"') == 3 and sender.count('"set-phone-approvals"') == 3
      and re.search(r"if wanted, !on \{\s*guard PhoneApprovalsSwitch\.canStart\(state\.onReadiness\) else \{ return \}\s*choosing = true", views) is not None,
      "phone on needs the server fix", "the mount, the toggle and the app's one sender all ask the server's proof; Off is mounted and sent regardless")
 # WebKeyState keeps the readiness from every status answer (the off mode's too), and clears it with the rest.
@@ -343,9 +343,9 @@ need(refresh_body.count("let readiness = PhoneApprovalsReadiness.read(status: st
 need(set_fn0.find("if change != .off {") > set_fn0.find("PhoneApprovalsCore.change(arguments)") >= 0
      and set_fn0.count('request("/api/web-key/status", token: token, timeout: 10, refuseRedirects: true)') == 1
      and set_fn0.count("PhoneApprovalsCore.onRefusal(status: status?.status, body: status?.body,") == 1
-     and set_fn0.count("disclosedName: PhoneApprovalsCore.disclosedName(arguments))") == 1
+     and set_fn0.count("disclosedName: name)") == 1
      and 0 <= set_fn0.find("PhoneApprovalsCore.onRefusal(") < set_fn0.find("PhoneApprovalsCore.environment(change)")
-     and 0 <= set_fn0.find("throw HelperError.message(refusal)") < set_fn0.find("ProviderEnvironment(")
+     and 0 <= set_fn0.find("throw HelperError.message(refusal)") < set_fn0.find("PhoneApprovalsCore.environment(change)")
      and helpers_all.count("PhoneApprovalsCore.onRefusal(") == 1,
      "phone on helper gate", "set-phone-approvals on reads the server's status and refuses before anything is written; off skips it")
 refusal_fn = body_of(core_pa, core_pa.index("static func onRefusal(status: Int?, body: [String: Any]?, disclosedName: String?) -> String?"))
@@ -371,7 +371,7 @@ need('if bind["scope"] as? String == "none", (bind["reason"] as? String).map(pro
      and "static let proofWaitSeconds: Double = 45" in core_pa,
      "phone on proof waits for the tailnet", "only no_tailnet_address waits; every other reason fails at once; Off never waits; the wait is 45 s")
 # Review C4: the helper keeps the checked public name and the post-restart proof compares it, waiting included.
-need(helper.count("phoneApprovalsExpectedName = ") == 1 and set_fn0.count("phoneApprovalsExpectedName = PhoneApprovalsCore.publicName(status?.body)") == 1
+need(helper.count("phoneApprovalsExpectedName = ") == 1 and set_fn0.count("phoneApprovalsExpectedName = name") == 1
      and set_fn0.find("throw HelperError.message(refusal)") < set_fn0.find("phoneApprovalsExpectedName = ") < set_fn0.find("PhoneApprovalsCore.environment(change)")
      and "let sameName = expectedName == nil || publicName(body) == expectedName" in proven_fn
      and "case .on: return authority && bindFixed && sameName" in proven_fn
@@ -379,7 +379,7 @@ need(helper.count("phoneApprovalsExpectedName = ") == 1 and set_fn0.count("phone
      and "if proven(change, status: status, body: body, expectedName: expectedName) { return .proven }" in step_fn,
      "phone on proof keeps the checked name", "the restarted server must report the public name checked before the restart, or the change rolls back")
 # Review C3: the disclosure says only what the server can know.
-need("This COS server has no certificate stored for this name yet." in core and "has not asked for a certificate" not in core,
+need("This COS server has no certificate stored for this name yet." not in core and "has not asked for a certificate" not in core,
      "phone on disclosure copy", "the disclosure's last sentence says no certificate is stored for this name, nothing more")
 # Review C5: all three provider-environment rollbacks go through the phone approvals warning.
 warn_fn = body_of(helper, helper.index("private func restoreOrWarnPhoneApprovals(_ values: [String: String], _ restore: () throws -> String) throws -> String"))
@@ -409,7 +409,7 @@ need(re.search(r"if choosing && !on, let readiness = state\.onReadiness, readine
      and "private var disclosureAgreed: Bool { state.onReadiness?.disclosed(disclosedName) == true }" in switch_view_src
      and "if let picked, disclosureAgreed { confirm.shown = onRequest(picked) }" in switch_view_src
      and ".disabled(picked == nil || !disclosureAgreed || !PhoneApprovalsSwitch.applyAllowed(locked: locked, workActive: work.active))" in switch_view_src
-     and "model.setPhoneApprovals(on: true, phone: picked, disclosedName: disclosedName)" in switch_view_src
+     and "model.setPhoneApprovals(on: true, phone: phone, disclosedName: agreedName)" in switch_view_src
      and ".sheet(" not in views and ".popover(" not in switch_view_src,
      "phone on disclosure", "the disclosure is inline, names the exact name, and Turn on stays disabled until it is agreed")
 # Off by default: the toggle never applies anything; only the two confirmations call setPhoneApprovals, and nothing else in
@@ -435,8 +435,8 @@ need(pairing.count('case .off: return ([authorityKey: "0"], [devicesKey])') == 1
      "phone switch off writes 0", "off sets the flag to 0 and removes only the phone list, through both apply paths")
 # The helper wiring: one verb under the mutation lock, the server floor, the proof after every apply path.
 need(helper.count('case "set-phone-approvals": try withMutationLock { try setPhoneApprovals(Array(args.dropFirst())) }') == 1
-     and set_fn.count("versionAtLeast($0, PhoneApprovalsCore.minimumServer)") == 1
-     and set_fn.count("versionAtLeast($0.version, PhoneApprovalsCore.minimumServer)") == 1 and set_fn.count("PhoneApprovalsCore.change(arguments)") == 1
+     and set_fn.count("versionAtLeast($0, minimum)") == 1
+     and set_fn.count("versionAtLeast($0.version, minimum)") == 2 and set_fn.count("PhoneApprovalsCore.change(arguments)") == 1
      and helper.count("PhoneApprovalsCore.change(fromEnvironment: values)") == 3 and helper.count("try requirePhoneApprovals(phoneApprovals)") == 3,
      "phone switch wiring", "set-phone-approvals parses with PhoneApprovalsCore, checks the server floor, and proves the change on every apply path")
 # Like the nine restart rows (Settings Release A): turning ON (the Turn on button and its confirm) asks applyAllowed with the
@@ -533,6 +533,21 @@ need('cp "$ROOT/Resources/web-key-assets.json" "$APP/Contents/Resources/"' in re
 # 11. Copy: no em dashes in what Control shows.
 copy = re.findall(r'"(?:[^"\\]|\\.)*"', views + core)
 need(not any("—" in c for c in copy), "copy", "no em dash in any string")
+
+# C1: the actual owner signs exact server bytes, independently of the helper's environment switch.
+activation_sign = body_of(core, core.index("func signActivation(phone:"))
+need('ready.publicName == disclosedName,' in activation_sign and 'status.body["anchorMature"] as? Bool == true' in activation_sign
+     and 'status.body["anchorRegistered"] as? Bool == true' in activation_sign and 'try await checkServer() == epoch' in activation_sign
+     and 'anchor.sign(statement.bytes, reason: statement.reason)' in activation_sign,
+     "activation owner facts", "registered mature local anchor and immutable disclosure are checked across fresh Touch ID")
+need('try PhoneApprovalsActivationCore.run(attempt:' in set_fn and '}, apply: applyChange, clear: {' in set_fn
+     and 'method: "DELETE"' in set_fn[set_fn.index('}, apply: applyChange, clear: {'):]
+     and 'phoneApprovalsOffRequiresClear' in set_fn and 'PhoneApprovalsActivationCore.offCleared(' in helper,
+     "activation helper transaction", "uncertain acceptance is cleaned up and new-server Off needs durable removal")
+
+need('emitResult: !(change == .off && phoneApprovalsOffRequiresClear && stoppedCompatibleManagedServer)' in set_fn
+     and 'if emitResult { emit(ok: true, message: message, details: statusDetails()) }' in helper,
+     "activation stopped off response", "stopped-server off intent has one honest unconfirmed result, never a saved-success JSON followed by error")
 
 if failed:
     sys.exit(f"web key pins: {len(failed)} failed")

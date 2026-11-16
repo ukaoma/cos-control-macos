@@ -329,6 +329,9 @@ enum WebKeyHelperCore {
     }
 
     static let calls: [String: Call] = [
+        "activation-challenge": Call(method: "POST", path: "/api/web-key/activation/challenge", bodyKeys: ["device"]),
+        "activation": Call(method: "POST", path: "/api/web-key/activation", bodyKeys: ["statement", "signature"]),
+        "activation-off": Call(method: "DELETE", path: "/api/web-key/activation", bodyKeys: []),
         "status": Call(method: "GET", path: "/api/web-key/status", bodyKeys: nil),
         "pending": Call(method: "GET", path: "/api/web-key/enroll/pending", bodyKeys: nil),
         "keys": Call(method: "GET", path: "/api/web-key/keys", bodyKeys: nil),
@@ -353,6 +356,10 @@ enum WebKeyHelperCore {
               Set(object.keys) == keys else { return nil }
         for (key, value) in object {
             guard let text = value as? String, !text.isEmpty, text.count <= 2048 else { return nil }
+            if key == "device" {
+                guard TailscaleCore.isTailnet(text) else { return nil }
+                continue
+            }
             let pattern = key == "reason" ? #"\A[a-z_]{1,64}\z"# : #"\A[A-Za-z0-9_-]+\z"#
             guard text.range(of: pattern, options: .regularExpression) != nil else { return nil }
         }
@@ -570,6 +577,25 @@ enum SignerTLSCore {
     }
 }
 
+/// Acceptance may commit even when its reply is lost. Every failed attempt clears the permit before reporting failure.
+/// This seam drives the real helper transaction and injected failure-path checks; no environment or storage access here.
+enum PhoneApprovalsActivationCore {
+    enum Failure: Error { case clearUnconfirmed }
+    static func run<T>(attempt: () throws -> Void, apply: () throws -> T, clear: () -> Bool) throws -> T {
+        do {
+            try attempt()
+            return try apply()
+        } catch {
+            guard clear() else { throw Failure.clearUnconfirmed }
+            throw error
+        }
+    }
+    static func offCleared(deleteStatus: Int?, deleteBody: [String: Any]?, status: Int?, body: [String: Any]?) -> Bool {
+        deleteStatus == 200 && deleteBody?["ok"] as? Bool == true && status == 200
+            && body?["enabled"] as? Bool == false && body?["activationAccepted"] as? Bool == false
+    }
+}
+
 // MARK: - The phone approvals switch (option A, lead 2026-11-11 21:31)
 
 /// `cos-control-helper set-phone-approvals on <tailnet IPv4> | off`: the Settings switch (PK-02) turns phone approvals on
@@ -583,7 +609,8 @@ enum PhoneApprovalsCore {
     static let devicesKey = "COS_WEB_KEY_DEVICES"
     /// The first server with the reopened phone approvals (SR-01 to SR-12). The integrator sets it to the integrated
     /// server's version; PhoneApprovalsSwitch.minimumServer (Sources/WebKeyCore.swift) must equal it (a check holds both).
-    static let minimumServer = "7.0.30"
+    static let minimumServer = "7.0.50"
+    static let legacyMinimumServer = "7.0.30"
     /// PA-C (2026-11-15), the reviewed return of On after the lead ruling of 2026-11-12 19:50 (review finding 9, SR-15). The
     /// helper is the real gate: before it writes anything for On it reads the server's token-authenticated GET
     /// /api/web-key/status itself (onRefusal) and requires the SR-15 fix (signerBindFixVersion at least this), a signer bound
@@ -603,7 +630,7 @@ enum PhoneApprovalsCore {
     static func change(_ arguments: [String]) -> Change? {
         switch arguments.count {
         case 1 where arguments[0] == "off": return .off
-        case 2 where arguments[0] == "on", 4 where arguments[0] == "on" && arguments[2] == disclosedFlag && validName(arguments[3]) != nil:
+        case 2 where arguments[0] == "on":
             let device = arguments[1]
             return TailscaleCore.isTailnet(device) ? .on(device: device) : nil
         default: return nil

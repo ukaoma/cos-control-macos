@@ -401,6 +401,7 @@ enum WebKeySignerTLS {
     /// and one plain sentence each. These codes are written nowhere else in Control (Tests/web-key-pins.py). A code the
     /// server adds later gets `fallback`, never a code on screen.
     static let sentences: [String: String] = [
+        "authority_activation_required": "Phone approvals need a fresh Touch ID authorization on this Mac before its certificate can be used.",
         "pending": "COS is getting this Mac's Tailscale certificate for your phone.",
         "tailnet_name_unknown": "COS does not know this Mac's Tailscale name yet. Check that Tailscale is connected.",
         "tailnet_https_certs_off": certsOff,
@@ -461,6 +462,8 @@ struct PhoneApprovalsReadiness: Equatable, Sendable {
     let certIssued: Bool
     /// The exact name that goes into public certificate logs, or nil when the server does not know it or it is malformed.
     let publicName: String?
+    var activationProtocol: String? = nil
+    var activationEpoch: Int64? = nil
 
     /// nil for anything but a 200. Every field is read strictly: a boolean is never a version, a fraction never a version.
     static func read(status: Int, body: [String: Any]) -> PhoneApprovalsReadiness? {
@@ -469,15 +472,16 @@ struct PhoneApprovalsReadiness: Equatable, Sendable {
         let cert = body["certDisclosure"] as? [String: Any]
         return PhoneApprovalsReadiness(fixVersion: WebKeyServerMode.int(body["signerBindFixVersion"]), bindScope: bind?["scope"] as? String,
                                        certIssued: cert?["issued"] as? Bool == true,
-                                       publicName: (cert?["publicName"] as? String).flatMap(validName))
+                                       publicName: (cert?["publicName"] as? String).flatMap(validName),
+                                       activationProtocol: body["activationProtocol"] as? String, activationEpoch: WebKeyServerMode.int(body["activationEpoch"]))
     }
 
     /// The server has the SR-15 fix and its signer binds only this Mac's tailnet address.
     var bindFixed: Bool { (fixVersion ?? 0) >= Self.requiredFixVersion && bindScope == Self.tailnetScope }
     /// The next On asks for the first certificate, so the person must first agree to the name going public.
-    var needsDisclosure: Bool { !certIssued }
+    var needsDisclosure: Bool { true }
     /// Turning on can be offered: the bind is fixed and the exact public name is known (the helper refuses a null name too).
-    var canTurnOn: Bool { bindFixed && publicName != nil }
+    var canTurnOn: Bool { bindFixed && publicName != nil && activationProtocol == WebKeyActivationStatement.version && activationEpoch != nil }
     /// The disclosure was agreed for exactly this name (or none is needed).
     func disclosed(_ agreed: String?) -> Bool { !needsDisclosure || (publicName != nil && agreed == publicName) }
 
@@ -494,6 +498,42 @@ struct PhoneApprovalsReadiness: Equatable, Sendable {
     }
 }
 
+/// The bytes Touch ID signs to authorize this server, exact certificate name and phone. Activation has its own epoch,
+/// independent of enrollment/revocation history. Never sign an object reconstructed from display fields.
+struct WebKeyActivationStatement: Equatable, Sendable {
+    static let version = "cos-web-authority-on/1"
+    static let keys: Set<String> = ["v", "action", "anchorSpkiSha256", "aud", "origin", "publicName", "device", "epoch", "nonce", "iat", "exp"]
+    let encoded: String
+    let bytes: Data
+    let publicName: String
+    let device: String
+    let expires: Int64
+
+    static func read(_ encoded: String, anchorDER: Data, publicName: String, device: String, epoch: Int64, now: Int64) -> Self? {
+        guard encoded.count <= 2048, let bytes = WebKeyB64.decode(encoded),
+              let body = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any],
+              Set(body.keys) == keys, WebKeyJCS.bytes(body) == bytes,
+              body["v"] as? String == version, body["action"] as? String == "on",
+              PhoneApprovalsReadiness.validName(publicName) != nil, PhoneApprovalsSwitch.isTailnetIPv4(device),
+              body["anchorSpkiSha256"] as? String == WebKeyHash.sha256Hex(anchorDER),
+              body["aud"] as? String == WebKeyProtocol.aud(anchorDER: anchorDER, rpId: publicName),
+              body["origin"] as? String == "https://\(publicName):3144",
+              body["publicName"] as? String == publicName, body["device"] as? String == device,
+              WebKeyServerMode.int(body["epoch"]) == epoch,
+              let nonce = body["nonce"] as? String, WebKeyB64.decode(nonce)?.count == 32,
+              let issued = WebKeyServerMode.int(body["iat"]), let expires = WebKeyServerMode.int(body["exp"]),
+              issued <= now, now < expires, expires > issued, expires - issued <= 120 else { return nil }
+        return Self(encoded: encoded, bytes: bytes, publicName: publicName, device: device, expires: expires)
+    }
+    var reason: String {
+        "Turn on phone approvals for \(device). Authorize the public certificate name \(publicName), which is recorded permanently in public certificate logs."
+    }
+    func signedBody(_ signature: Data) -> Data? {
+        guard signature.count == 64 else { return nil }
+        return WebKeyJCS.bytes(["statement": encoded, "signature": WebKeyB64.encode(signature)])
+    }
+}
+
 // MARK: - The phone approvals switch (option A, lead 2026-11-11 21:31)
 
 /// Settings PK-02, in full Settings only (never Basic): off by default; turning it on picks one of this account's iPhones
@@ -502,7 +542,7 @@ struct PhoneApprovalsReadiness: Equatable, Sendable {
 /// HelperSources/PairingCore.swift). Whether it is on is read from the server's own status (WebKeyServerMode).
 enum PhoneApprovalsSwitch {
     /// The first server with the reopened phone approvals; PhoneApprovalsCore.minimumServer must equal it (a check).
-    static let minimumServer = "7.0.30"
+    static let minimumServer = "7.0.50"
 
     /// 0.5.392 (lead ruling 2026-11-12 19:50) made On unavailable at compile time: 3144 listened on every interface (review
     /// finding 9, SR-15) and the first certificate puts the Mac's tailnet name in public certificate logs. PA-C (2026-11-15)
@@ -565,7 +605,7 @@ enum PhoneApprovalsSwitch {
     /// (shown). The Off row: while the server reports phone approvals on, or an Off is still waiting (PhoneApprovalsPendingOff),
     /// in every view and whatever the server says about its bind, so a Mac that is on can always turn it off.
     static func mounted(serverVersion: String?, rowDrawn: Bool, on: Bool, pendingOff: Bool, readiness: PhoneApprovalsReadiness?) -> Bool {
-        if serverSupports(serverVersion) && (on || pendingOff) { return true }
+        if on || pendingOff { return true }
         return rowDrawn && shown(serverVersion: serverVersion, readiness: readiness)
     }
 
@@ -582,8 +622,8 @@ enum PhoneApprovalsSwitch {
     static func request(on: Bool, phone: Phone?, readiness: PhoneApprovalsReadiness?, disclosedName: String?) -> [String]? {
         guard !on || (readiness?.canTurnOn == true && readiness?.disclosed(disclosedName) == true) else { return nil }
         guard let base = arguments(on: on, phone: phone) else { return nil }
-        guard on, let readiness, readiness.needsDisclosure, let name = readiness.publicName else { return base }
-        return base + [disclosedFlag, name]
+        guard on else { return base }
+        return base
     }
 
     private static func numbers(_ version: String) -> [Int]? {
@@ -611,7 +651,7 @@ enum PhoneApprovalsSwitch {
     static func confirmOnTitle(_ phone: Phone) -> String { "Turn on phone approvals for \(phone.name)?" }
     /// `publicName` is the agreed name when this On asks for the first certificate, nil when the server already has one.
     static func confirmOnMessage(_ phone: Phone, publicName: String?) -> String {
-        let first = "\(phone.name) can then approve agent actions with its passkey and user verification on one of your Apple devices, after you enroll it here with Touch ID. "
+        let first = "\(phone.name) (\(phone.ipv4)) can then approve agent actions with its passkey and user verification on one of your Apple devices, after you enroll it here with Touch ID. "
         guard let publicName else { return first + "COS restarts the server to turn this on." }
         return first
             + "Your Mac's Tailscale name, \(publicName), becomes public in certificate logs when its first certificate is issued, and stays public. "
@@ -622,10 +662,10 @@ enum PhoneApprovalsSwitch {
     // the box is ticked for that name, and the helper refuses On without it.
     static func disclosureTitle(_ name: String) -> String { "\(name) will be public" }
     static func disclosureMessage(_ name: String) -> String {
-        "Turning this on asks for a certificate for \(name), so your phone can trust this Mac. "
+        "Phone approvals use a public certificate for \(name), so your phone can trust this Mac. "
             + "Every certificate is published in public certificate logs, so this name goes into them permanently. "
             + "Anyone can look it up, and turning phone approvals off later does not remove it. "
-            + "This COS server has no certificate stored for this name yet."
+
     }
     static func disclosureAgree(_ name: String) -> String { "I understand \(name) goes into public certificate logs permanently" }
     static let confirmOn = "Turn on and restart"
@@ -1590,6 +1630,53 @@ final class WebKeyState: ObservableObject {
             ? "Registered. Its 24 hour clock started. Copy the pin and commit it yourself."
             : "Registered. Copy the pin and commit it yourself. New keys approve nothing for 24 hours."
         await refresh()
+    }
+
+    /// Fresh owner approval for On. This never creates/replaces an anchor or changes live settings itself.
+    func signActivation(phone: PhoneApprovalsSwitch.Phone, disclosedName: String) async throws -> Data {
+        guard !busy else { throw WebKeyAnchorError.signFailed }
+        busy = true; defer { busy = false }
+        loadLocalAnchor()
+        guard let anchor else { throw WebKeyAnchorError.signFailed }
+        func facts(_ status: (status: Int, body: [String: Any])) -> Int64? {
+            guard let ready = PhoneApprovalsReadiness.read(status: status.status, body: status.body), ready.canTurnOn,
+                  ready.publicName == disclosedName, status.body["anchorRegistered"] as? Bool == true,
+                  status.body["anchorMature"] as? Bool == true,
+                  status.body["aud"] as? String == WebKeyProtocol.aud(anchorDER: anchor.publicKeyDER, rpId: disclosedName) else { return nil }
+            return ready.activationEpoch
+        }
+        func checkServer() async throws -> Int64 {
+            let auditAnswer = try await runHelper(["web-key", "--op", "anchor-listeners"], nil)
+            guard !Task.isCancelled, auditAnswer.ok,
+                  let details = (try? JSONSerialization.jsonObject(with: auditAnswer.details)) as? [String: Any],
+                  WebKeyListenerAudit.judgeAnchor(details, at: now()).freshForAnchorRegistration(now: now()),
+                  let status = await ask("status"), let epoch = facts(status) else { throw WebKeyAnchorError.signFailed }
+            return epoch
+        }
+        let epoch = try await checkServer()
+        let request = WebKeyJCS.bytes(["device": phone.ipv4])!
+        guard let challenge = await ask("activation-challenge", body: request), challenge.status == 200,
+              let encoded = challenge.body["statement"] as? String,
+              let statement = WebKeyActivationStatement.read(encoded, anchorDER: anchor.publicKeyDER, publicName: disclosedName,
+                                                             device: phone.ipv4, epoch: epoch, now: Int64(now().timeIntervalSince1970)) else {
+            throw WebKeyAnchorError.signFailed
+        }
+        let signature = try await anchor.sign(statement.bytes, reason: statement.reason)
+        guard !Task.isCancelled, try await checkServer() == epoch,
+              WebKeyActivationStatement.read(encoded, anchorDER: anchor.publicKeyDER, publicName: disclosedName,
+                                              device: phone.ipv4, epoch: epoch, now: Int64(now().timeIntervalSince1970)) != nil,
+              let body = statement.signedBody(signature) else { throw WebKeyAnchorError.signFailed }
+        return body
+    }
+
+    /// Off is always available, without Touch ID. The server atomically clears activation and revokes phones first.
+    func deactivate() async -> Bool {
+        let answer = await ask("activation-off", body: Data("{}".utf8))
+        let confirmed: Bool
+        if answer?.status == 404 && onReadiness?.activationProtocol != WebKeyActivationStatement.version { confirmed = await revokeAll() }
+        else { confirmed = answer?.status == 200 && answer?.body["ok"] as? Bool == true }
+        if !confirmed { message = "The server did not confirm phone approvals off. A phone may still approve. Try again." }
+        return confirmed
     }
 
     func pinJSON() -> String? { anchor.map { WebKeyProtocol.anchorPin(spki: $0.publicKeyDER, pinnedAtMs: nowMs()) } }

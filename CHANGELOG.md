@@ -1,3 +1,12 @@
+## 0.5.398 (build 452): Touch ID authorized phone approvals
+
+Private candidate matched with server 7.0.50. Physical phone enrollment and scoped action acceptance remain separate checks.
+
+- Require a fresh Touch ID signature from the existing mature Mac approval key over the exact phone, public certificate name and server activation challenge before enabling authority.
+- Enforce the activation on the server before signer TLS or certificate issuance. Plain environment flags and helper arguments do not authorize activation.
+- Turning off clears the activation and revokes phone keys before the managed restart; failed activation removes its accepted grant.
+- Preserve ordinary phone HTTPS sign-in and optional reply notifications independently.
+
 ## 0.5.397 (build 451): Session reply phone notifications
 
 Matched with server 7.0.49.

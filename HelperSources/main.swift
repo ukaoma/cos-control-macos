@@ -295,6 +295,7 @@ final class COSControlHelper {
     private let label = "com.cos.glasses-server"
     /// PA-C (review C4): the public name the running server reported when set-phone-approvals on was checked; the post-restart
     /// proof requires the restarted server to report the same one. Set only by setPhoneApprovals, for On.
+    private var phoneApprovalsOffRequiresClear = false
     private var phoneApprovalsExpectedName: String?
     private let recoveryLabel = "com.cos.glasses-control-recovery"
     private let packageName = "@gotcos/glasses-server"
@@ -6904,33 +6905,77 @@ final class COSControlHelper {
     /// real gate (the app's checks only decide what it shows). Off never reads it, so a Mac that is on can always turn it off.
     private func setPhoneApprovals(_ arguments: [String]) throws {
         guard let change = PhoneApprovalsCore.change(arguments) else { throw HelperError.message(PhoneApprovalsCore.usage) }
-        if change != .off {
-            let token = try readToken()
-            let status = request("/api/web-key/status", token: token, timeout: 10, refuseRedirects: true)
-            if let refusal = PhoneApprovalsCore.onRefusal(status: status?.status, body: status?.body,
-                                                          disclosedName: PhoneApprovalsCore.disclosedName(arguments)) {
-                throw HelperError.message(refusal)
-            }
-            phoneApprovalsExpectedName = PhoneApprovalsCore.publicName(status?.body)
-        }
+        let minimum = change == .off ? PhoneApprovalsCore.legacyMinimumServer : PhoneApprovalsCore.minimumServer
         let runningVersion = (maintenanceStatus()?["serverVersion"] as? String)
             ?? request("/api/health", timeout: 12)?.body?["server_version"] as? String
         let stoppedCompatibleManagedServer = loadManifest().map {
-            $0.desiredState == "stopped" && versionAtLeast($0.version, PhoneApprovalsCore.minimumServer)
+            $0.desiredState == "stopped" && versionAtLeast($0.version, minimum)
         } ?? false
-        guard runningVersion.map({ versionAtLeast($0, PhoneApprovalsCore.minimumServer) }) == true || stoppedCompatibleManagedServer else {
-            throw HelperError.message("Update the managed server to \(PhoneApprovalsCore.minimumServer) or newer before changing phone approvals.")
+        guard runningVersion.map({ versionAtLeast($0, minimum) }) == true || stoppedCompatibleManagedServer
+                || (change == .off && loadManifest().map { versionAtLeast($0.version, minimum) } == true) else {
+            throw HelperError.message("Update the managed server to \(minimum) or newer before changing phone approvals.")
         }
-        let environment = PhoneApprovalsCore.environment(change)
-        let operationLabel = change == .off ? "Phone approvals off" : "Phone approvals"
-        if let manifest = loadManifest() {
-            try applyManagedProviderEnvironment(environment.set, removingKeys: environment.remove, current: manifest, operationLabel: operationLabel)
-            return
+        let effectiveVersion = runningVersion ?? loadManifest()?.version
+        phoneApprovalsOffRequiresClear = change == .off && effectiveVersion.map { versionAtLeast($0, PhoneApprovalsCore.minimumServer) } != false
+        var activationBody: String?
+        if change != .off {
+            let token = try readToken()
+            // The signed statement arrives on stdin only; neither a copied name argument nor an environment flag is consent.
+            guard let body = WebKeyHelperCore.body(op: "activation", stdin: try readBoundedStdin(WebKeyHelperCore.bodyMax)),
+                  let envelope = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: String],
+                  let encoded = envelope["statement"], let statementData = Data(base64Encoded: encoded.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/") + String(repeating: "=", count: (4 - encoded.count % 4) % 4)),
+                  let statement = (try? JSONSerialization.jsonObject(with: statementData)) as? [String: Any],
+                  case .on(let device) = change, statement["device"] as? String == device,
+                  let name = (statement["publicName"] as? String).flatMap(PhoneApprovalsCore.validName) else {
+                throw HelperError.message("Phone approvals require a fresh Touch ID signed activation from COS Control.")
+            }
+            let status = request("/api/web-key/status", token: token, timeout: 10, refuseRedirects: true)
+            if let refusal = PhoneApprovalsCore.onRefusal(status: status?.status, body: status?.body, disclosedName: name) {
+                throw HelperError.message(refusal)
+            }
+            activationBody = body
+            phoneApprovalsExpectedName = name
+        } else {
+            let token = try readToken()
+            if phoneApprovalsOffRequiresClear {
+                // If unreachable, still try the safe =0 configuration. Completion requires durable DELETE after restart.
+                _ = request("/api/web-key/activation", method: "DELETE", token: token, body: "{}", timeout: 10, refuseRedirects: true)
+            } else {
+                // Legacy servers have no activation grant; preserve their existing revoke-first Off path.
+                _ = request("/api/web-key/revoke-all", method: "POST", token: token, body: "{}", timeout: 10, refuseRedirects: true)
+            }
         }
-        guard inPlaceActive() else {
-            throw HelperError.message("Install the managed server or choose Manage in place first.")
+        func applyChange() throws {
+            let environment = PhoneApprovalsCore.environment(change)
+            let operationLabel = change == .off ? "Phone approvals off" : "Phone approvals"
+            if let manifest = loadManifest() {
+                try applyManagedProviderEnvironment(environment.set, removingKeys: environment.remove, current: manifest, operationLabel: operationLabel,
+                                                    emitResult: !(change == .off && phoneApprovalsOffRequiresClear && stoppedCompatibleManagedServer))
+                if change == .off && phoneApprovalsOffRequiresClear && stoppedCompatibleManagedServer {
+                    throw HelperError.message("The stopped server kept its off setting. Start it before COS can confirm the stored phone authorization was removed. Phone approvals off is not confirmed.")
+                }
+                return
+            }
+            guard inPlaceActive() else { throw HelperError.message("Install the managed server or choose Manage in place first.") }
+            try applyInPlaceProviderEnvironment(environment.set, removingKeys: environment.remove, operationLabel: operationLabel)
         }
-        try applyInPlaceProviderEnvironment(environment.set, removingKeys: environment.remove, operationLabel: operationLabel)
+        guard let activationBody else { try applyChange(); return }
+        do {
+            try PhoneApprovalsActivationCore.run(attempt: {
+                let token = try readToken()
+                guard let accepted = request("/api/web-key/activation", method: "POST", token: token, body: activationBody, timeout: 10, refuseRedirects: true),
+                      accepted.status == 200, accepted.body?["ok"] as? Bool == true else {
+                    throw HelperError.message("The server did not confirm the signed phone activation.")
+                }
+            }, apply: applyChange, clear: {
+                // Even an uncertain acceptance response can leave a durable permit. Clear it before any failure returns.
+                guard let token = try? readToken(),
+                      let cleared = request("/api/web-key/activation", method: "DELETE", token: token, body: "{}", timeout: 10, refuseRedirects: true) else { return false }
+                return cleared.status == 200 && cleared.body?["ok"] as? Bool == true
+            })
+        } catch PhoneApprovalsActivationCore.Failure.clearUnconfirmed {
+            throw HelperError.message("Phone activation failed and the server did not confirm its authorization was removed. Phone approvals may still be on. Turn them off and check again.")
+        }
     }
 
     /// After the restart: the loaded LaunchAgent carries the values, and the server's own status agrees.
@@ -6941,6 +6986,15 @@ final class COSControlHelper {
             throw HelperError.message("the restarted server did not load phone approvals as \(change == .off ? "off" : "on for that phone")")
         }
         let token = try readToken()
+        if change == .off && phoneApprovalsOffRequiresClear {
+            let cleared = request("/api/web-key/activation", method: "DELETE", token: token, body: "{}", timeout: 10, refuseRedirects: true)
+            let fresh = request("/api/web-key/status", token: token, timeout: 10, refuseRedirects: true)
+            guard PhoneApprovalsActivationCore.offCleared(deleteStatus: cleared?.status, deleteBody: cleared?.body,
+                                                         status: fresh?.status, body: fresh?.body) else {
+                throw HelperError.message("The off setting was applied, but the server did not confirm its authorization was removed. Phone approvals off is not confirmed. Try again.")
+            }
+        }
+
         // PA-C: an On whose server is still waiting for its tailnet address is polled, bounded (PhoneApprovalsCore.proofStep).
         let deadline = Date().addingTimeInterval(PhoneApprovalsCore.proofWaitSeconds)
         while true {
@@ -8215,7 +8269,8 @@ final class COSControlHelper {
         requireContextProof: Bool = false,
         // Continue proves in BOTH directions, and its Off is a key removal, so
         // it cannot be keyed off `values[...]` the way the "0"-writing flags are.
-        requiredThreadAttach: Bool? = nil
+        requiredThreadAttach: Bool? = nil,
+        emitResult: Bool = true
     ) throws {
         guard loadTransaction() == nil else {
             throw HelperError.message("A previous runtime change needs Repair before \(operationLabel.lowercased()) can change.")
@@ -8311,7 +8366,7 @@ final class COSControlHelper {
             } else {
                 message = "\(operationLabel) saved and will apply on the next Start"
             }
-            emit(ok: true, message: message, details: statusDetails())
+            if emitResult { emit(ok: true, message: message, details: statusDetails()) }
         } catch {
             if !switchStarted {
                 clearTransaction()

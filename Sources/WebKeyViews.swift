@@ -230,11 +230,12 @@ struct PhoneApprovalsSwitchRow: View {
     /// Turn on for this phone: the page draws it. The apply still asks applyAllowed at the click, and carries the agreed name.
     func onRequest(_ phone: PhoneApprovalsSwitch.Phone) -> PhoneApprovalsConfirm.Request {
         let readiness = state.onReadiness
+        let agreedName = disclosedName
         return PhoneApprovalsConfirm.Request(
             title: PhoneApprovalsSwitch.confirmOnTitle(phone),
-            message: PhoneApprovalsSwitch.confirmOnMessage(phone, publicName: readiness?.needsDisclosure == true ? readiness?.publicName : nil),
+            message: PhoneApprovalsSwitch.confirmOnMessage(phone, publicName: readiness?.publicName),
             actions: [.normal(PhoneApprovalsSwitch.confirmOn) {
-                if PhoneApprovalsSwitch.applyAllowed(locked: locked, workActive: work.active) { model.setPhoneApprovals(on: true, phone: picked, disclosedName: disclosedName) } else { held = true }
+                if PhoneApprovalsSwitch.applyAllowed(locked: locked, workActive: work.active) { model.setPhoneApprovals(on: true, phone: phone, disclosedName: agreedName) } else { held = true }
             }, .cancel()])
     }
 
@@ -249,7 +250,7 @@ struct PhoneApprovalsSwitchRow: View {
     private func turnOff() {
         Task {
             pendingOff = await PhoneApprovalsOff.run(store: pendingStore, now: Int64((Date().timeIntervalSince1970 * 1000).rounded(.down)),
-                                                     revokeAll: { await state.revokeAll() }, locked: { locked }, workActive: { work.active },
+                                                     revokeAll: { await state.deactivate() }, locked: { locked }, workActive: { work.active },
                                                      apply: applyOff)
         }
     }
