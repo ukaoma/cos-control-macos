@@ -1,14 +1,14 @@
 {
   "version": "0.5.398",
   "whatsNew": {
-    "summary": "Optional phone approvals with server 7.0.50 require Touch ID authorization on this Mac. Includes secure phone sign-in, optional session reply notifications, shared COS chat and Usage plan pacing.",
+    "summary": "Optional phone approvals with server 7.0.50 require Touch ID authorization on this Mac. Plus everything in 0.5.397: secure phone sign-in, optional session reply notifications, shared COS chat and Usage plan pacing.",
     "sections": [
       {
         "title": "0.5.398",
         "items": [
           "Phone approvals stay off until you choose a phone, agree to the exact public certificate name and authorize it with Touch ID on this Mac. Requires the matched server 7.0.50 and an existing mature Mac approval key.",
           "Turning phone approvals off removes phone authorizations immediately; its server restart waits for running work. Ordinary phone sign-in and reply notifications keep their existing settings.",
-          "This private candidate still requires physical phone enrollment and action acceptance checks."
+          "Complete phone enrollment and try an approval on your iPhone before relying on phone approvals."
         ]
       },
       {
