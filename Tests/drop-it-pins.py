@@ -246,7 +246,7 @@ need(all(t in checks_src for t in ("[poll quiet] two polls and two Ask read-back
      "chat at rest", "the models lane checks the quiet polls, real changes, Load earlier during a catch-up and the day labels")
 
 # 0.5.401 (typing lag): the message box is its own view and owns the words, so a keystroke re-runs the box, never the thread.
-pane_src = views_src[views_src.index("struct DropItChatPane: View {"):views_src.index("struct DropItComposerBox: View {")]
+pane_src = views_src[views_src.index("struct DropItChatPane: View {"):views_src.index("@MainActor final class DropItThreadActions {")]
 box_src = views_src[views_src.index("struct DropItComposerBox: View {"):views_src.index("/// One file on the composer:")]
 need("@State private var draft" not in pane_src and "MeetingAskComposer(" not in pane_src and "dropTargeted" not in pane_src
      and "pickedModel" not in pane_src, "box split", "the pane holds no words, drag or picker state, and no text view")
@@ -269,5 +269,19 @@ need(all(t in paint_src for t in ("[focus] one message box across keys, polls, a
                                   "[send] words typed while the Ask was starting stay in the box", "[draft] the box comes back with the store's words"))
      and 'anchor = "    private var thread: some View {\\n"' in paint_sh and "cmp -s" in paint_sh and "run-drop-it-typing-paint" not in run_sh,
      "box split", "the hand-run paint harness keeps its focus, dictation, send and draft checks, its pass counter and its render comparison")
+
+# 0.5.401 (typing lag): the thread is its own view whose inputs compare equal across the window's 30-second rebuild.
+thread_view = views_src[views_src.index("struct DropItThread: View {"):views_src.index("// MARK: The composer: Ask and Drop")]
+fields = thread_view[:thread_view.index("    var body: some View { thread }")]
+need("DropItThread(store: store, now: now, actions: threadActions.refreshed(onOpen: onOpen, hooks: hooks), jumpRequest: $jumpRequest)" in pane_src
+     and "@State private var threadActions = DropItThreadActions()" in pane_src and "private var thread: some View" not in pane_src
+     and not any(w in pane_src for w in ("followsLatest", "moveSearch", "movePick")), "thread split",
+     "the pane builds the thread as its own view and keeps none of its scroll or move state")
+need("    @ObservedObject var store: DropItStore\n    let now: Date\n    let actions: DropItThreadActions\n    @Binding var jumpRequest: Int\n" in fields
+     and "->" not in fields and "@MainActor final class DropItThreadActions {" in views_src, "thread split",
+     "the thread's inputs are the store, the day, the actions by reference and the jump: no closure SwiftUI cannot compare")
+need("await actions.hooks.loadMoveOptions(); moveOptionsLoaded += 1" in thread_view and "_ = moveOptionsLoaded" in thread_view
+     and "actions.onOpen(item, action)" in thread_view, "thread split",
+     "the move box redraws when its places arrive (they live in the window's model), and a card opens through the newest action")
 
 print("drop it pins: %d passed" % passed)

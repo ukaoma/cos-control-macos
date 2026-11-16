@@ -1,17 +1,17 @@
 #!/bin/zsh
 # 0.5.401 typing lag, measurement B: keystroke to painted frame in the COS chat, and the message box's behaviour checks
 # (Tests/DropItTypingPaint.swift), on 0.5.400 as installed (9b6e2b8), "0.5.401 small" (5596437) and this tree, at N=240
-# (his chat when it opens) and N=400. Then the chat's renders (Tests/run-drop-it.sh render) on 0.5.400 and on this tree,
+# (his chat when it opens) and N=400, with the box split alone (e8a6d7f) beside them. Then the chat's renders (Tests/run-drop-it.sh render) on 0.5.400 and on this tree,
 # compared file by file: the box split must not change a pixel.
 #
 # Whole-app compiles, one at a time through the compile guard: one per version for the timing, one per side for the renders
-# (five by default). Run only in a Swift slot the lead cleared. Fixture data only; nothing is read from the Mac.
+# (six by default). Run only in a Swift slot the lead cleared. Fixture data only; nothing is read from the Mac.
 #   COS_TYPING_VERSIONS="before:9b6e2b8 after:WORKTREE"   which versions to time (label:ref, WORKTREE is this tree)
 #   COS_TYPING_SIZES="240"                                which chat sizes
 #   COS_TYPING_RENDERS=0                                  skip the render comparison
 set -euo pipefail
 ROOT="${0:A:h:h}"
-VERSIONS=(${=${COS_TYPING_VERSIONS:-before:9b6e2b8 small:5596437 after:WORKTREE}})
+VERSIONS=(${=${COS_TYPING_VERSIONS:-before:9b6e2b8 small:5596437 box:e8a6d7f after:WORKTREE}})
 SIZES=(${=${COS_TYPING_SIZES:-240 400}})
 DIR="$(mktemp -d /tmp/cos-typing-paint.XXXXXX)"
 trap 'rm -rf "$DIR"' EXIT

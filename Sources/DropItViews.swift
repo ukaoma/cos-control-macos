@@ -172,18 +172,18 @@ struct DropItChatPane: View {
     /// The renders' drag in progress over the box (false in the app until a drag enters).
     var initialTargeted = false
     @State private var showPrepDrafts = false
-    @State private var moving: String?
-    @State private var movePick: String?
-    @State private var moveSearch = ""
-    @State private var followsLatest = true
-    @State private var positioned = false
     @State private var jumpRequest = 0
+    /// 0.5.401: the thread's open action and hooks, held by reference (see DropItThreadActions).
+    @State private var threadActions = DropItThreadActions()
 
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider()
-            thread
+            // 0.5.401 (typing lag): the thread is its own view with inputs SwiftUI can compare (the store, the day, the actions
+            // by reference, the jump), so neither a keystroke in the box nor the window's 30-second rebuild re-runs it. Only a
+            // change in the chat, the day, a jump or its own state does.
+            DropItThread(store: store, now: now, actions: threadActions.refreshed(onOpen: onOpen, hooks: hooks), jumpRequest: $jumpRequest)
             if prep.isOpen {
                 ScrollView { MeetingPrepComposer(store: prep) {
                     // The box comes back when prep closes and takes these words (DropItComposerBox's onAppear).
@@ -281,6 +281,37 @@ struct DropItChatPane: View {
         .background(TodayInk.rail.opacity(0.6))
         .task { await store.refreshThread() }
     }
+}
+
+/// 0.5.401 (typing lag): what the thread's cards call outside the store, held by reference so the thread's inputs compare
+/// equal when the window rebuilds the pane (its closures are new on every 30-second tick, and SwiftUI cannot compare closures).
+/// The pane writes the newest closures in on each of its passes, without publishing; a card reads them when it is pressed.
+@MainActor final class DropItThreadActions {
+    var onOpen: (DropIt.Item, DropIt.Action) -> Void = { _, _ in }
+    var hooks = DropItComposerHooks()
+    func refreshed(onOpen: @escaping (DropIt.Item, DropIt.Action) -> Void, hooks: DropItComposerHooks) -> DropItThreadActions {
+        self.onOpen = onOpen; self.hooks = hooks
+        return self
+    }
+}
+
+/// 0.5.401 (Miles 2026-11-16, "typing is really slow"): the COS chat's thread as its own view: every card, Load earlier, the
+/// follow-latest scroll and Jump to latest, with the move box's and the scroll's own state. Same view code as 0.5.400's
+/// inline thread; it re-runs only when the chat, the day, a jump or its own state changes.
+struct DropItThread: View {
+    @ObservedObject var store: DropItStore
+    let now: Date
+    let actions: DropItThreadActions
+    @Binding var jumpRequest: Int
+    @State private var moving: String?
+    @State private var movePick: String?
+    @State private var moveSearch = ""
+    @State private var followsLatest = true
+    @State private var positioned = false
+    /// The move box's places arrived (they live in the window's model, not the store).
+    @State private var moveOptionsLoaded = 0
+
+    var body: some View { thread }
 
     private var thread: some View {
         // 0.5.401 (typing lag): the chat's items once per pass (chatItems merges, filters and sorts the whole thread on every
@@ -498,11 +529,12 @@ struct DropItChatPane: View {
         case "undo": Task { await store.undo(item) }
         case "move":
             moving = item.threadId; movePick = nil; moveSearch = ""
-            Task { await store.loadDrop(item.threadId); await hooks.loadMoveOptions() }
+            // The places land in the window's model; this view is not rebuilt with the window, so it redraws itself after.
+            Task { await store.loadDrop(item.threadId); await actions.hooks.loadMoveOptions(); moveOptionsLoaded += 1 }
         default:
             if action.isChoice { Task { await store.choose(item, action) } }
             else if action.isServerAction { Task { await store.serverAction(item, action) } }
-            else { onOpen(item, action) }
+            else { actions.onOpen(item, action) }
         }
     }
 
@@ -510,7 +542,8 @@ struct DropItChatPane: View {
 
     private func moveBox(_ item: DropIt.Item, busy: Bool) -> some View {
         let drop = store.drops[item.threadId]
-        let places = DropIt.destinations(domains: hooks.domains(), threads: hooks.threads(), search: moveSearch)
+        _ = moveOptionsLoaded
+        let places = DropIt.destinations(domains: actions.hooks.domains(), threads: actions.hooks.threads(), search: moveSearch)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 Text(DropIt.moveTitle).font(COSType.body(13.5, weight: .semibold)).foregroundStyle(TodayInk.ink)
