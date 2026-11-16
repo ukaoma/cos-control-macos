@@ -4,7 +4,7 @@ import CryptoKit
 import ImageIO
 import OSLog
 
-enum JSONValue: Codable, Sendable {
+enum JSONValue: Codable, Sendable, Equatable {
     case string(String)
     case bool(Bool)
     case number(Double)

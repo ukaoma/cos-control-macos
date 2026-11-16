@@ -214,4 +214,35 @@ need(thread_src.count("store.chatItems") == 2 and "let items = store.chatItems" 
 need("let drops = DropIt.quoteIndex(store.items)" in thread_src and "DropIt.quote(for: item, drops: drops)" in views_src
      and "DropIt.quote(for: item, in: store.items)" not in views_src, "typing lag", "cards quote by lookup, not a scan per card")
 
+# 0.5.401 (typing lag, the chat at rest): a poll that read the same chat writes nothing (@Published announces every set).
+feed_fn = dropit_src[dropit_src.index("    func loadFeed(opening: Bool = false) async {"):dropit_src.index("    /// Mark everything up to")]
+need("if items != fresh { items = fresh }" in feed_fn and "if !loaded { loaded = true }" in feed_fn
+     and "\n        items = fresh\n" not in feed_fn and "\n        loaded = true\n" not in feed_fn, "chat at rest", "the feed poll writes items and loaded only on a change")
+asks_fn = dropit_src[dropit_src.index("    func refreshAsks() async {"):dropit_src.index("    func recordThreadTurns() async {")]
+need("var next = asks" in asks_fn and "if next != asks { asks = next }" in asks_fn and "asks[index]" not in asks_fn,
+     "chat at rest", "the Ask read-back is applied to a copy and published once, only on a change")
+need("if summary != fresh { summary = fresh }" in dropit_src and "{ summary = DropIt.summary(details) }" not in dropit_src,
+     "chat at rest", "the summary is published only on a change")
+hist_fn = dropit_src[dropit_src.index("    func loadThreadHistory(older: Bool = false) async {"):dropit_src.index("    func retryThreadEntry(")]
+need(hist_fn.count("threadHistoryLoading = true") == 1 and "if shown { threadHistoryLoading = true }" in hist_fn
+     and "let shown = older || !threadHistoryLoaded" in hist_fn, "chat at rest",
+     "the shown loading flag is set only for the first page and Load earlier, never by the 10-second catch-up")
+need("guard older else { return }" in hist_fn and "while threadHistoryReading { await withCheckedContinuation { threadHistoryWaiters.append($0) } }" in hist_fn
+     and "for waiter in waiters { waiter.resume() }" in hist_fn, "chat at rest", "Load earlier during a catch-up waits for it; a second catch-up is skipped")
+need("if merged != threadEntries { threadEntries = merged }" in hist_fn and "if !threadHistoryLoaded { threadHistoryLoaded = true }" in hist_fn
+     and "if threadHistoryLine != nil { threadHistoryLine = nil }" in hist_fn and "if asks[local].status != entry.status" in hist_fn,
+     "chat at rest", "thread entries, the loaded flag, the error line and the Asks they finish are written only on a change")
+need("struct ThreadEntry: Identifiable, Equatable, Sendable {" in dropit_src
+     and "enum JSONValue: Codable, Sendable, Equatable {" in read("Sources/Models.swift"), "chat at rest",
+     "thread entries compare by value, their server reference included")
+window_src = read("Sources/ActivityWindow.swift")
+pane_call = window_src[window_src.index("DropItChatPane(store: model.dropIt"):]
+pane_call = pane_call[:pane_call.index("} else if section == .messages, let preview")]
+need("now: Calendar.current.startOfDay(for: now))" in pane_call, "chat at rest",
+     "the chat gets the start of the day as now, so the 30-second frame clock does not hand it a new value")
+checks_src = read("Tests/DropItChecks.swift")
+need(all(t in checks_src for t in ("[poll quiet] two polls and two Ask read-backs", "[poll change] a change only inside an entry's reference",
+                                   "[load earlier] after the catch-up, the older page loads", "[day now] the label for")),
+     "chat at rest", "the models lane checks the quiet polls, real changes, Load earlier during a catch-up and the day labels")
+
 print("drop it pins: %d passed" % passed)

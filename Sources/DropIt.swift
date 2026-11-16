@@ -867,7 +867,7 @@ extension DropIt {
     struct AskState: Equatable, Sendable { var status: String; var answer: String?; var number: Int?; var session: String? = nil }
 
     /// Durable shared chat or a quiet timeline breadcrumb, returned oldest first by the server.
-    struct ThreadEntry: Identifiable, Sendable {
+    struct ThreadEntry: Identifiable, Equatable, Sendable {
         var id: String
         var at: Date
         var kind: String
@@ -1014,6 +1014,10 @@ final class DropItStore: ObservableObject {
     @Published private(set) var entryBusy: Set<String> = []
     @Published private(set) var entryLines: [String: String] = [:]
     private var threadNewest: String?
+    /// 0.5.401: a thread-history read is running (not published; `threadHistoryLoading` is the shown one), and the
+    /// "Load earlier" presses waiting for it.
+    private var threadHistoryReading = false
+    private var threadHistoryWaiters: [CheckedContinuation<Void, Never>] = []
     private var historyTimeline: Bool?
     private var threadHistoryGeneration = 0
     /// Local cards stay until their shared ledger entry exists. Reply cards belong to the message reader.
@@ -1070,7 +1074,8 @@ final class DropItStore: ObservableObject {
     // MARK: The pinned row
 
     func refreshSummary() async {
-        if case .ok(let details) = await ask(DropIt.call("summary")) { summary = DropIt.summary(details) }
+        // 0.5.401 (typing lag): only a changed summary is published (every write rebuilds the open chat and the rail marks).
+        if case .ok(let details) = await ask(DropIt.call("summary")) { let fresh = DropIt.summary(details); if summary != fresh { summary = fresh } }
     }
 
     // MARK: The chat
@@ -1085,8 +1090,10 @@ final class DropItStore: ObservableObject {
         }
         let fresh = (details["items"]?.array ?? []).compactMap(DropIt.item)
         if opening { newMark = DropIt.newMark(fresh) }
-        items = fresh
-        loaded = true
+        // 0.5.401 (typing lag): a poll that read the same chat writes nothing. @Published announces every set, equal or not, and
+        // each announcement rebuilt the open chat's whole thread, several times per 10-second poll.
+        if items != fresh { items = fresh }
+        if !loaded { loaded = true }
         if line == DropIt.unreachableLine { line = nil }
         if fresh.contains(where: { $0.readAt == nil }), let last = fresh.last { await markRead(through: last.id) }
         await loadThreadHistory()
@@ -1229,13 +1236,16 @@ final class DropItStore: ObservableObject {
         let open = asks.filter { !$0.finished }.map(\.id)
         guard !open.isEmpty, let askState else { return }
         let states = await askState(open)
-        for index in asks.indices {
-            guard let state = states[asks[index].id] else { continue }
-            asks[index].status = state.status
-            if let answer = state.answer, !answer.isEmpty { asks[index].answer = DropIt.withoutWorkStatus(answer) }
-            if let number = state.number { asks[index].number = number }
-            if let session = state.session { asks[index].session = session }
+        // 0.5.401 (typing lag): the read-back is applied to a copy and published once, and only when something changed.
+        var next = asks
+        for index in next.indices {
+            guard let state = states[next[index].id] else { continue }
+            next[index].status = state.status
+            if let answer = state.answer, !answer.isEmpty { next[index].answer = DropIt.withoutWorkStatus(answer) }
+            if let number = state.number { next[index].number = number }
+            if let session = state.session { next[index].session = session }
         }
+        if next != asks { asks = next }
         await recordThreadTurns()
         await loadThreadHistory()
     }
@@ -1264,16 +1274,36 @@ final class DropItStore: ObservableObject {
     private var threadCall: [String] { DropIt.call("thread", threadOnlyOn() ? ["--thread-only", "true"] : []) }
 
     /// Initial newest page, older pages on request, then cursor polling with terminal updates. Cursors stay opaque.
+    /// 0.5.401 (typing lag): one read at a time (`threadHistoryReading`), and `threadHistoryLoading`, which the chat shows, is set
+    /// only for a read it shows: the first page and "Load earlier". The 10-second catch-up no longer flips it on and off, which
+    /// rebuilt the thread twice per poll and flashed "Loading earlier…" on the link. "Load earlier" pressed during a catch-up
+    /// waits for that read, then loads (before, the link was disabled for that moment).
     func loadThreadHistory(older: Bool = false) async {
-        guard historyOn(), !threadHistoryLoading else { return }
+        guard historyOn() else { return }
+        if threadHistoryReading {
+            guard older else { return }
+            while threadHistoryReading { await withCheckedContinuation { threadHistoryWaiters.append($0) } }
+            guard historyOn() else { return }
+        }
+        threadHistoryReading = true
+        defer {
+            threadHistoryReading = false
+            let waiters = threadHistoryWaiters; threadHistoryWaiters = []
+            for waiter in waiters { waiter.resume() }
+        }
+        await readThreadHistory(older: older)
+    }
+
+    private func readThreadHistory(older: Bool) async {
         let timeline = timelineOn()
         if historyTimeline != timeline {
             historyTimeline = timeline; threadHistoryGeneration += 1
             threadEntries = []; threadNewest = nil; threadOlder = nil; threadHistoryLoaded = false
         }
         guard !older || threadOlder != nil else { return }
-        threadHistoryLoading = true
-        defer { threadHistoryLoading = false }
+        let shown = older || !threadHistoryLoaded
+        if shown { threadHistoryLoading = true }
+        defer { if shown { threadHistoryLoading = false } }
         let generation = threadHistoryGeneration
         var cursor = older ? threadOlder : threadNewest
         // Bound catch-up work per refresh; next poll resumes from the last page.
@@ -1283,7 +1313,8 @@ final class DropItStore: ObservableObject {
             let reply = await ask(DropIt.call("thread-history", args))
             guard generation == threadHistoryGeneration, historyOn(), timeline == timelineOn() else { return }
             guard case .ok(let details) = reply, details["protocol"]?.int == 1 else {
-                threadHistoryLine = "Could not load the COS chat history. Try again."
+                let failed = "Could not load the COS chat history. Try again."
+                if threadHistoryLine != failed { threadHistoryLine = failed }
                 return
             }
             let entries = (details["entries"]?.array ?? []).compactMap(DropIt.threadEntry)
@@ -1297,15 +1328,17 @@ final class DropItStore: ObservableObject {
                 byID[entry.id] = entry
                 if let local = asks.firstIndex(where: { $0.id == entry.clientJobId || "t:" + $0.id == entry.id }),
                    ["completed", "failed", "interrupted"].contains(entry.status) {
-                    asks[local].status = entry.status
-                    if asks[local].answer == nil || entry.full { asks[local].answer = entry.answer }
+                    if asks[local].status != entry.status { asks[local].status = entry.status }
+                    if (asks[local].answer == nil || entry.full), asks[local].answer != entry.answer { asks[local].answer = entry.answer }
                 }
                 if let pending = retryGenerations[entry.id], (entry.generation ?? 0) >= pending { retryGenerations[entry.id] = nil }
             }
-            threadEntries = byID.values.sorted { $0.at == $1.at ? $0.id < $1.id : $0.at < $1.at }
-            if older || !threadHistoryLoaded { threadOlder = details["older"]?.string }
+            let merged = byID.values.sorted { $0.at == $1.at ? $0.id < $1.id : $0.at < $1.at }
+            if merged != threadEntries { threadEntries = merged }
+            if older || !threadHistoryLoaded { let next = details["older"]?.string; if threadOlder != next { threadOlder = next } }
             if !older { threadNewest = details["newest"]?.string }
-            threadHistoryLoaded = true; threadHistoryLine = nil
+            if !threadHistoryLoaded { threadHistoryLoaded = true }
+            if threadHistoryLine != nil { threadHistoryLine = nil }
             guard !older, details["more"]?.bool == true, let next = threadNewest, next != cursor else { break }
             cursor = next
         }

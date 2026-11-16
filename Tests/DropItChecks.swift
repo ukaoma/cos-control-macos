@@ -640,6 +640,90 @@ struct StandDown: Error {}
             watch.cancel()
         }
 
+        // 0.5.401 (typing lag, the chat at rest): @Published announces every set, equal or not, and each announcement rebuilt the
+        // open chat's thread. A poll that reads the same chat now writes nothing; a real change is still published once.
+        do {
+            let polls = Stand()
+            let quiet = DropItStore(run: polls.run)
+            quiet.historyOn = { true }; quiet.timelineOn = { false }
+            let jobID = "11111111-2222-4333-8444-555555555555"
+            let entry = #"{"id":"t:\#(jobID)","at":"2026-11-05T12:00:00Z","kind":"chat","question":"q","answer":"a","full":false,"status":"completed","clientJobId":"\#(jobID)","generation":1,"ref":{"card":"wid_1","n":2}}"#
+            let older = entry.replacingOccurrences(of: jobID, with: "99999999-2222-4333-8444-555555555555").replacingOccurrences(of: "2026-11-05T12", with: "2026-11-01T12")
+            let feed = [item(feedID(1), kind: "drop", at: "2026-11-04T19:12:00.000Z", source: "mac"), item(feedID(2), kind: "ping", at: "2026-11-04T19:41:00.000Z")]
+            polls.answers["feed"] = answered(200, #""items":[\#(feed.joined(separator: ","))],"version":4,"more":false"#)
+            polls.answers["thread-history"] = answered(200, #""protocol":1,"entries":[\#(entry)],"updated":[],"older":"c0.1","newest":"c1.1","more":false"#)
+            polls.answers["summary"] = answered(200, #""unread":0,"lastLine":"Heads up.","lastAt":"2026-11-04T20:00:00.000Z","version":3"#)
+            await quiet.loadFeed(opening: true); await quiet.refreshSummary()
+            check(quiet.loaded && quiet.items.count == 2 && quiet.threadEntries.count == 1 && quiet.threadOlder == "c0.1" && !quiet.threadHistoryLoading,
+                  "[poll quiet] the chat, its thread and the summary load")
+            quiet.askJob = { _, _, _, _, _ in .started("22222222-2222-4333-8444-555555555555") }
+            quiet.askState = { ids in Dictionary(uniqueKeysWithValues: ids.map { ($0, DropIt.AskState(status: "running", answer: nil, number: nil)) }) }
+            check(await quiet.ask("still going"), "[poll quiet] an Ask is running")
+
+            var announced = 0
+            let watch = quiet.objectWillChange.sink { _ in announced += 1 }
+            // Catch-up pages: nothing new, then the same entry again as an update. Then the 3-second Ask read-back, unchanged.
+            polls.answers["thread-history"] = answered(200, #""protocol":1,"entries":[],"updated":[],"newest":"c1.1","more":false"#)
+            await quiet.loadFeed(); await quiet.refreshSummary()
+            polls.answers["thread-history"] = answered(200, #""protocol":1,"entries":[],"updated":[\#(entry)],"newest":"c1.1","more":false"#)
+            await quiet.loadFeed(); await quiet.refreshSummary()
+            await quiet.refreshAsks(); await quiet.refreshAsks()
+            check(announced == 0, "[poll quiet] two polls and two Ask read-backs that read the same chat announce no change (got \(announced))")
+            check(polls.calls("thread-history").count >= 3 && polls.calls("feed").count >= 3, "[poll quiet] the polls did read (the quiet is not a skipped read)")
+
+            // Real changes still reach the chat.
+            let more = feed + [item(feedID(3), kind: "ping", at: "2026-11-04T20:01:00.000Z")]
+            polls.answers["feed"] = answered(200, #""items":[\#(more.joined(separator: ","))],"version":5,"more":false"#)
+            await quiet.loadFeed()
+            check(announced >= 1 && quiet.items.count == 3, "[poll change] a new card is published")
+            announced = 0
+            polls.answers["summary"] = answered(200, #""unread":1,"lastLine":"New.","lastAt":"2026-11-04T20:01:00.000Z","version":5"#)
+            await quiet.refreshSummary()
+            check(announced >= 1 && quiet.summary.unread == 1, "[poll change] a new summary is published")
+            announced = 0
+            let changed = entry.replacingOccurrences(of: #""answer":"a""#, with: #""answer":"b""#).replacingOccurrences(of: #""generation":1"#, with: #""generation":2"#)
+            polls.answers["thread-history"] = answered(200, #""protocol":1,"entries":[],"updated":[\#(changed)],"newest":"c1.2","more":false"#)
+            await quiet.loadThreadHistory()
+            check(announced >= 1 && quiet.threadEntries.first?.answer == "b", "[poll change] a changed thread entry is published")
+            let referenceChanged = changed.replacingOccurrences(of: #""n":2"#, with: #""n":3"#)
+            polls.answers["thread-history"] = answered(200, #""protocol":1,"entries":[],"updated":[\#(referenceChanged)],"newest":"c1.3","more":false"#)
+            announced = 0
+            await quiet.loadThreadHistory()
+            check(announced >= 1 && quiet.threadEntries.first?.reference["n"] == .number(3), "[poll change] a change only inside an entry's reference is published")
+            announced = 0
+            quiet.askState = { ids in Dictionary(uniqueKeysWithValues: ids.map { ($0, DropIt.AskState(status: "completed", answer: "done", number: 7)) }) }
+            await quiet.refreshAsks()
+            check(announced >= 1 && quiet.asks.first?.status == "completed" && quiet.asks.first?.answer == "done", "[poll change] an Ask's new state is published")
+
+            // "Load earlier" pressed during a catch-up read waits for it, then loads (the link is no longer disabled for that moment).
+            polls.captureOnEntry = ["thread-history"]; polls.holding = ["thread-history"]
+            polls.answers["thread-history"] = answered(200, #""protocol":1,"entries":[],"updated":[],"newest":"c1.3","more":false"#)
+            let catchUp = Task { await quiet.loadThreadHistory() }
+            while polls.waiting["thread-history"]?.isEmpty != false { await Task.yield() }
+            check(!quiet.threadHistoryLoading, "[poll quiet] a catch-up read is not shown as loading")
+            let before = polls.calls("thread-history").count
+            polls.answers["thread-history"] = answered(200, #""protocol":1,"entries":[\#(older)],"updated":[],"older":null,"newest":"c1.3","more":false"#)
+            let earlier = Task { await quiet.loadThreadHistory(older: true) }
+            for _ in 0..<20 { await Task.yield() }
+            check(polls.calls("thread-history").count == before, "[load earlier] waits while a catch-up read is running (one read at a time)")
+            polls.captureOnEntry = []; polls.release("thread-history")
+            await catchUp.value; await earlier.value
+            check(polls.calls("thread-history").last?.suffix(2) == ["--before", "c0.1"] && quiet.threadEntries.count == 2 && quiet.threadOlder == nil,
+                  "[load earlier] after the catch-up, the older page loads, not dropped")
+            check(!quiet.threadHistoryLoading, "[load earlier] the shown loading flag is cleared after the read")
+            watch.cancel()
+
+            // The chat gets the start of the day as `now` (0.5.401): every day label is the same as with the tick's time.
+            var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "America/Chicago")!
+            let tick = Date(timeIntervalSince1970: 1_794_000_000)   // Friday 2026-11-06 3:20 PM Chicago
+            let dayStart = cal.startOfDay(for: tick)
+            for back in [600.0, 15 * 3_600, 16 * 3_600, 2 * 86_400, 6 * 86_400, 7 * 86_400, 8 * 86_400, 40 * 86_400] {
+                let at = tick.addingTimeInterval(-back)
+                check(DropIt.dayLabel(at, now: dayStart, calendar: cal) == DropIt.dayLabel(at, now: tick, calendar: cal),
+                      "[day now] the label for \(Int(back)) s back is the same with the start of the day: \(DropIt.dayLabel(at, now: tick, calendar: cal))")
+            }
+        }
+
         // Words: no em dash, en dash or arrow in anything the chat says.
         for text in [DropIt.chatLine, DropIt.placeholder, DropIt.footReturn, DropIt.footNothingOut, DropIt.historyLine, DropIt.moveNote,
                      DropIt.offLine, DropIt.oldServerLine, DropIt.unreachableLine, DropIt.askHeldLine, DropIt.sendSessionLine, DropIt.settingDetail,

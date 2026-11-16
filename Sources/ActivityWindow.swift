@@ -961,7 +961,11 @@ struct ActivityWindow: View {
                         closeMeetingPrepRoute()
                         model.closeDropItChat()
                     },
-                                   onHistory: { model.openDropItHistory() }, onOpen: dropItOpen)
+                                   onHistory: { model.openDropItHistory() }, onOpen: dropItOpen,
+                                   // 0.5.401 (typing lag): the chat's rows read `now` only for day labels (Today, Yesterday, a
+                                   // weekday), so it gets the start of the day, not this tick's second, and the 30-second frame
+                                   // clock no longer hands it a new value. Past midnight the next tick gives it the new day.
+                                   now: Calendar.current.startOfDay(for: now))
                 } else if section == .messages, let preview = model.selectedMediaPreview {
                     mediaDetail(preview)
                 } else if section == .messages, let selectedTurn {
