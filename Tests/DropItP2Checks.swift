@@ -205,7 +205,7 @@ import Foundation
         check(old.keyNamesSession && DropIt.resultSession(old, old.links.first).map { $0.provider + "|" + $0.id } == "claude|" + sid,
               "[result old item] no provider: the fixed line's word, when the key names that session")
         for (line, want) in [("Cursor finished the build.", "cursor"), ("Codex stopped on the build. It needs a look.", "codex")] {
-            let item = ping(line: line, link: #"{"kind":"session","id":"\#(sid)","label":"Session"}"#, keyed: true)
+            let item = ping(line: line, link: #"{"kind":"session","id":"\#(sid)","label":"Session"}"#, keyed: true, title: "the build")
             check(DropIt.resultSession(item, item.links.first)?.provider == want, "[result old item] the finished and stopped lines name their provider: \(line)")
         }
         check(DropIt.resultSession(ping(line: "Claude has a reply ready.", link: #"{"kind":"session","id":"\#(sid)","label":"Session"}"#), nil) == nil,
@@ -214,7 +214,7 @@ import Foundation
         check(!unkeyed.keyNamesSession && DropIt.resultSession(unkeyed, unkeyed.links.first) == nil, "[result old item] a key that does not name the session: nothing")
         let fromMac = ping(line: "Claude has a reply ready.", link: #"{"kind":"session","id":"\#(sid)","label":"Session"}"#, keyed: true, source: "mac")
         check(DropIt.resultSession(fromMac, fromMac.links.first) == nil, "[result old item] only a COS item")
-        for line in ["Your agent has a reply ready.", "claude has a reply ready.", "Claude has a reply ready. More", "Grok has a reply ready.", "Claude finished"] {
+        for line in ["Your agent has a reply ready.", "claude has a reply ready.", "Claude has a reply ready. More", "Grok has a reply ready.", "Claude finished", "Claude finished the build."] {
             let item = ping(line: line, link: #"{"kind":"session","id":"\#(sid)","label":"Session"}"#, keyed: true)
             check(DropIt.resultSession(item, item.links.first) == nil, "[result old item] a line that is not the server's fixed line names nothing: \(line)")
         }
@@ -230,19 +230,22 @@ import Foundation
         let card = DropIt.item(json(#"{"id":"fi_2","kind":"followup","threadId":"t","createdAt":"2026-11-16T20:00:00.000Z","readAt":null,"source":"cos","line":"Done.","links":[{"kind":"card","id":"wid_1","label":"Q","domain":"quilt"}],"actions":[],"state":"live"}"#))!
         check(DropIt.resultFallback(card) == "open_card", "[result fallback] a card link: the card")
         check(DropIt.resultFallback(ping(line: "x", link: #"{"kind":"thread","id":"th_1","label":"T"}"#)) == "open_messages", "[result fallback] anything else: the chat")
-        // The card's heading
-        check(DropIt.cardTitle(withProvider) { p, i in p == "codex" && i == sid ? "Markt POS 2.0 build" : nil } == "Markt POS 2.0 build",
-              "[card title] a Reply ready card is headed by its session's name")
-        check(DropIt.cardTitle(withProvider) { _, _ in nil } == "Reply ready" && DropIt.cardTitle(withProvider) { _, _ in " \n " } == "Reply ready",
-              "[card title] no name known: Reply ready, as before")
-        check(DropIt.cardTitle(ping(line: "Codex finished the build.", link: #"{"kind":"session","id":"\#(sid)","label":"S","provider":"codex"}"#, title: "the build")) { _, _ in "Name" } == "the build",
-              "[card title] only a Reply ready card takes the session's name")
-        check(DropIt.cardTitle(unkeyed) { _, _ in "Name" } == "Reply ready", "[card title] no named session: Reply ready")
-        check(DropIt.cardTitle(withProvider) { _, _ in "**Bold**  `code`\nname" } == "Bold code name", "[card title] plain text: markdown marks dropped, whitespace folded")
-        let long = DropIt.cardTitle(withProvider) { _, _ in String(repeating: "a", count: 78) + " bcd" } ?? ""
-        check(long == String(repeating: "a", count: 78) + "\u{2026}" && long.count == 79, "[card title] over 80: 79 characters, trailing space dropped, an ellipsis")
-        check(DropIt.cardTitle(withProvider) { _, _ in String(repeating: "b", count: 80) }?.count == 80, "[card title] exactly 80 stays whole")
-        check(withProvider.title == "Reply ready", "[card title] the stored item keeps Reply ready")
+        // The new reply line (7.0.52) is never parsed for a provider, and the narrowed old rule
+        let newLine = ping(line: "Claude finished the migration (Grok)", link: #"{"kind":"session","id":"\#(sid)","label":"Claude finished the migration"}"#, keyed: true)
+        check(DropIt.resultSession(newLine, newLine.links.first) == nil, "[result old item] a Reply ready item takes only the exact old reply line, never a title that starts like a task line")
+        let taskReply = ping(line: "Claude has a reply ready.", link: #"{"kind":"session","id":"\#(sid)","label":"Session"}"#, keyed: true, title: "the build")
+        check(DropIt.resultSession(taskReply, taskReply.links.first) == nil, "[result old item] a task item takes only the finished and stopped lines")
+        let named = ping(line: "Fix the importer (Codex)", link: #"{"kind":"session","id":"\#(sid)","label":"Fix the importer","provider":"codex"}"#)
+        check(DropIt.resultSession(named, named.links.first).map { $0.provider + "|" + $0.id } == "codex|" + sid && named.title == "Reply ready",
+              "[result provider] the 7.0.52 item: provider and id from the link, the title unchanged")
+        // The pinned row keeps the provider whole
+        check(DropIt.rowParts("Reply ready. Fix the importer (Codex)") == ("Reply ready. Fix the importer", " (Codex)") as (String, String?),
+              "[row provider] a trailing provider is split off to be drawn whole")
+        check(DropIt.rowParts("Reply ready. Session 0a1b2c3d (Claude).").provider == " (Claude)." && DropIt.rowParts("x (Cursor)").head == "x",
+              "[row provider] with or without a closing period")
+        for line in ["Filed to Work, Quilt. New card in the Inbox.", "Reply ready. Claude has a reply ready.", "(Claude)", "Ask (Grok)", "x (Claude) more", "x (claude)"] {
+            check(DropIt.rowParts(line).provider == nil && DropIt.rowParts(line).head == line, "[row provider] any other line is left whole: \(line)")
+        }
 
         print("drop it p2 checks: \(passed) passed")
     }

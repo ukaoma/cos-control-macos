@@ -56,13 +56,17 @@ need(result.count("select(.sessions)\n        dropItCameBack = DropIt.cameBack")
      "[open result back] both Sessions opens set the way back after select, which clears it")
 need("await model.loadClaudeSessions()" in result and "guard section == .sessions, !showingSettings else { return }" in result,
      "[open result unlisted] one read of the list, and only while Sessions is still showing")
-need(window.count("cardTitle: { item in DropIt.cardTitle(item) { provider, id in dropItSessionName(provider: provider, id: id) } }") == 1
-     and chat.count("if let title = hooks.cardTitle(item) {") == 1 and chat.count("if let title = item.title {") == 0, "[card title] the chat's card heading goes through cardTitle")
+need(chat.count("let row = DropIt.rowParts(DropIt.rowLine(store.summary))") == 1
+     and chat.count("if let provider = row.provider { Text(provider).lineLimit(1).fixedSize() }") == 1
+     and "Text(DropIt.rowLine(store.summary))" not in chat, "[row provider] the pinned row draws the provider whole after the cut title")
+need("cardTitle" not in chat and "cardTitle" not in window and "cardTitle" not in drop, "[card title] the server's line names the session; the Mac adds no heading of its own")
 need('if kind == "session", let provider = raw["provider"] as? String, ["claude", "codex", "cursor"].contains(provider) { out["provider"] = provider }' in helper
      and 'out["key"]' not in helper and helper.count('key.hasPrefix("agent:" + session + ":") { out["keyNamesSession"] = true }') == 1,
      "[open result helper] the provider crosses, the key never does, only keyNamesSession")
-need('static let resultLine = #"\\A(Claude|Codex|Cursor) (?:has a reply ready\\.\\z|finished |stopped on )"#' in drop
-     and 'static let resultProviders: Set<String> = ["claude", "codex", "cursor"]' in drop, "[open result rule] the web's line and providers")
+need('static let resultReplyLine = #"\\A(Claude|Codex|Cursor) has a reply ready\\.\\z"#' in drop
+     and 'static let resultTaskLine = #"\\A(Claude|Codex|Cursor) (?:finished |stopped on )"#' in drop
+     and 'item.title == replyReadyTitle ? resultReplyLine : resultTaskLine' in drop
+     and 'static let resultProviders: Set<String> = ["claude", "codex", "cursor"]' in drop, "[open result rule] the old lines by item kind, and the providers")
 import json
 whats = json.loads(read("Resources/WhatsNew.json")); plist = read("Resources/Info.plist"); log = read("CHANGELOG.md")
 # The bundled What's New is sanitized through AppUpdateWhatsNew.sectionLimit (8) before Views renders it.

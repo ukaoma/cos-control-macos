@@ -11654,8 +11654,7 @@ extension ActivityWindow {
                 guard let provider = handoffStore.models.first(where: { $0.id == id })?.provider else { return [] }
                 return MessageReply.effortChoices(provider: provider, efforts: handoffStore.efforts)
             },
-            loadAskModels: { [handoffStore] in if handoffStore.models.isEmpty { await handoffStore.refresh() } },
-            cardTitle: { item in DropIt.cardTitle(item) { provider, id in dropItSessionName(provider: provider, id: id) } })
+            loadAskModels: { [handoffStore] in if handoffStore.models.isEmpty { await handoffStore.refresh() } })
     }
 
     /// An open action on a chat item: Work with the card selected, the session, Threads, Memories To review, or Messages. Each
@@ -11715,14 +11714,6 @@ extension ActivityWindow {
         selectedSessionID = row.id
         model.openClaudeSession(row)
         return true
-    }
-
-    /// The name a Reply ready card shows: the session's own name from this Mac's session lists (0.5.401, Miles 14:52).
-    private func dropItSessionName(provider: String, id: String) -> String? {
-        let wanted = DropIt.readerID(provider: provider, id: id)
-        let row = model.claudeSessions.first(where: { $0.provider == provider && ClaudeSession.sameSession($0.id, wanted) })
-            ?? model.petSessions.first(where: { $0.provider == provider && ClaudeSession.sameSession($0.id, wanted) })
-        return row?.name
     }
 
     /// History's Open: where the drop lives, or the chat when it lives nowhere now.
