@@ -1,8 +1,16 @@
 {
-  "version": "0.5.399",
+  "version": "0.5.400",
   "whatsNew": {
-    "summary": "Phone enrollment refreshes in Mac Settings, with a Check again action and an enrollment QR. The Mac verifies the approval page through its Tailscale connection. Plus everything in 0.5.398: phone approval controls for server 7.0.50, preserving existing Mac keys and notification settings.",
+    "summary": "Turning phone approvals on can no longer remove a phone you already enrolled, and Control accepts the new look of the phone approval page in server 7.0.51. Plus everything in 0.5.399: phone enrollment refreshes in Mac Settings, checked through your Tailscale connection.",
     "sections": [
+      {
+        "title": "0.5.400",
+        "items": [
+          "If turning phone approvals on fails, the phone you already enrolled stays enrolled. Control now refuses to turn them on again while they are on.",
+          "Updating the COS server keeps your phone approvals setting as it was.",
+          "Control accepts the new look of the phone approval page in server 7.0.51, and still works with server 7.0.50."
+        ]
+      },
       {
         "title": "0.5.399",
         "items": [

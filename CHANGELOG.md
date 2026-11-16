@@ -1,3 +1,11 @@
+## 0.5.400 (build 454): Turning phone approvals on keeps enrolled phones
+
+Matched with server 7.0.51. Install Control first, then the server.
+
+- If turning phone approvals on fails, the phone already enrolled stays enrolled. Turning them on is refused while they are already on, or when the server cannot be checked.
+- Installing or updating the server keeps the phone approvals setting it runs with. If that setting no longer matches what Control saved, nothing is installed and Control says how to fix it.
+- Accepts the new look of the phone approval page in server 7.0.51, and still accepts server 7.0.50.
+
 ## 0.5.399 (build 453): Finish phone enrollment from Settings
 
 - Refresh pending phone enrollment while Settings is open and expose a manual refresh action.
