@@ -246,7 +246,8 @@ import Foundation
         check(DropIt.cardTitle(withProvider) { _, _ in "**Bold**  `code`\nname" } == "Bold code name", "[card title] plain text: markdown marks dropped, whitespace folded")
         let long = DropIt.cardTitle(withProvider) { _, _ in String(repeating: "a", count: 78) + " bcd" } ?? ""
         check(long == String(repeating: "a", count: 78) + "\u{2026}" && long.count == 79, "[card title] over 80: 79 characters, trailing space dropped, an ellipsis")
-        check(DropIt.cardTitle(withProvider) { _, _ in String(repeating: "b", count: 80) }?.count == 80, "[card title] exactly 80 stays whole")
+        // The text itself, not its length: a cut at 79 plus the ellipsis is also 80 characters long (mutant M9, 2026-11-16).
+        check(DropIt.cardTitle(withProvider) { _, _ in String(repeating: "b", count: 80) } == String(repeating: "b", count: 80), "[card title] exactly 80 stays whole")
         check(withProvider.title == "Reply ready", "[card title] the stored item keeps Reply ready")
 
         print("drop it p2 checks: \(passed) passed")
