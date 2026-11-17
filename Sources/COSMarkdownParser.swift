@@ -171,10 +171,17 @@ enum COSMarkdownParser {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("#") && headingLevel(line) != nil { return true }
             if line.hasPrefix("|") && line.hasSuffix("|") { return true }
-            if line.hasPrefix("```") || line.hasPrefix("<details") { return true }
+            if fenceMarker(line) != nil || line.hasPrefix("<details") { return true }
             if line.hasPrefix("- ") || line.hasPrefix("* ") || orderedPrefix(line) != nil { return true }
         }
         return false
+    }
+
+    /// The marker a trimmed line opens a fence with: ``` or ~~~ (anything after it is the info string), or nil.
+    static func fenceMarker(_ line: String) -> String? {
+        if line.hasPrefix("```") { return "```" }
+        if line.hasPrefix("~~~") { return "~~~" }
+        return nil
     }
 
     private static func parseBlocks(_ lines: ArraySlice<String>) -> [COSMarkdownBlock] {
@@ -199,12 +206,13 @@ enum COSMarkdownParser {
 
             if line.isEmpty { flushParagraph(); i += 1; continue }
 
-            // Fenced code
-            if line.hasPrefix("```") {
+            // Fenced code: ``` or ~~~, closed by the same marker (or the end). 0.5.402: tilde fences too, as X1's server
+            // grammar protects both (cos-route-links.ts CODE), so a route link inside a ~~~ block stays code on the Mac.
+            if let fence = fenceMarker(line) {
                 flushParagraph()
                 var body: [String] = []
                 var j = i + 1
-                while j < lines.endIndex, !lines[j].trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+                while j < lines.endIndex, !lines[j].trimmingCharacters(in: .whitespaces).hasPrefix(fence) {
                     body.append(lines[j]); j += 1
                 }
                 blocks.append(.code(body.joined(separator: "\n")))
@@ -458,7 +466,13 @@ extension COSMarkdownParser {
     /// A link survives only when it would open a web page: http or https with a host. Any
     /// other scheme (file, javascript, mailto, x-apple, a relative path) keeps its label as
     /// plain text and loses the link, so a tap can never hand the system a local action.
-    static func inline(_ text: String) -> AttributedString {
+    ///
+    /// 0.5.403 (Miles 2026-11-17 08:29, "a link to the live call"): `routes: true` is the COS chat's answers only. There a
+    /// `cos-route:` link that ControlRoute accepts stays a link to a place in this app, its words become the route's own
+    /// label, and the link is rebuilt from the parsed parts; with `selfAPI`, this server's own Control Web address for the
+    /// same route (an older server's raw reply) is taken as that route. Everywhere else (`routes: false`, the default)
+    /// nothing changes: a `cos-route:` link keeps its words and loses its link like any other non-web scheme.
+    static func inline(_ text: String, routes: Bool = false, selfAPI: String? = nil) -> AttributedString {
         var options = AttributedString.MarkdownParsingOptions()
         options.interpretedSyntax = .inlineOnlyPreservingWhitespace
         options.failurePolicy = .returnPartiallyParsedIfPossible
@@ -468,6 +482,7 @@ extension COSMarkdownParser {
         } catch {
             string = AttributedString(text)
         }
+        if routes { return routed(string, selfAPI: selfAPI) }
         var refused: [Range<AttributedString.Index>] = []
         for run in string.runs {
             guard let url = run.link else { continue }
@@ -475,6 +490,29 @@ extension COSMarkdownParser {
         }
         for range in refused { string[range].link = nil }
         return string
+    }
+
+    /// The `routes: true` pass, rebuilt run by run: a routed link becomes its label once (a link spread over several runs,
+    /// `[**Open** it](cos-route:…)`, is still one label), a web link stays as it is, any other link keeps its words only.
+    private static func routed(_ string: AttributedString, selfAPI: String?) -> AttributedString {
+        var out = AttributedString()
+        var open: URL? = nil   // the routed link whose label is already out
+        for run in string.runs {
+            var piece = AttributedString(string[run.range])
+            guard let url = run.link else { out.append(piece); open = nil; continue }
+            if let route = ControlRoute.parse(url) ?? selfAPI.flatMap({ ControlRoute.parseSelf(url, apiURL: $0) }) {
+                if open == url { continue }
+                var label = AttributedString(route.label, attributes: run.attributes)
+                label.link = route.url
+                out.append(label)
+                open = url
+            } else {
+                if !opensAsWebLink(url) { piece.link = nil }
+                out.append(piece)
+                open = nil
+            }
+        }
+        return out
     }
 
     /// The one link policy: a web page, or nothing.
@@ -546,5 +584,76 @@ struct COSMarkdownLRU<Value> {
             entries.removeValue(forKey: oldest)
         }
         entries[key] = (value, clock)
+    }
+}
+
+// MARK: - COS routes (0.5.403, Miles 2026-11-17 08:29: "a link to the live call")
+//
+// COS writes `[words](cos-route:meetings/live/<id>)` (X1's grammar v1, matched byte for byte; the server projects an old raw
+// self-URL to it when the thread is read). A route is a place in this app, never a URL for the system: only a view that
+// routes it keeps the link (COSMarkdownParser.inline `routes: true`), and the view hands it to the window, never to
+// NSWorkspace. v1 has one route. Routes that act (start or edit work, review speakers, settings) are never added here.
+enum ControlRoute: Equatable, Sendable {
+    case liveMeeting(String)
+
+    static let scheme = "cos-route"
+    static let liveMeetingLabel = "Open the live meeting"
+    /// ^meetings/live/meeting_[A-Za-z0-9_-]{1,89}$ (the server's ASK_SESSION meeting id form, server/lib/ask-session-id.ts).
+    static let livePrefix = "meetings/live/"
+    static let idPrefix = "meeting_"
+    static let idTailMax = 89
+
+    /// The fixed words a route link shows, whatever the model wrote.
+    var label: String {
+        switch self { case .liveMeeting: return Self.liveMeetingLabel }
+    }
+    var path: String {
+        switch self { case .liveMeeting(let id): return Self.livePrefix + id }
+    }
+    /// The link a routed run carries, rebuilt from the parsed parts, never the model's string.
+    var url: URL { URL(string: Self.scheme + ":" + path)! }
+
+    /// The route grammar, on UTF-8 bytes: case-sensitive, no query, fragment, trailing slash, percent-encoding or extra
+    /// segment (none of `?`, `#`, `/` or `%` is an id byte).
+    static func route(_ text: String) -> ControlRoute? {
+        let bytes = Array(text.utf8), head = Array((livePrefix + idPrefix).utf8)
+        guard bytes.count > head.count, bytes.starts(with: head) else { return nil }
+        let tail = bytes[head.count...]
+        guard tail.count <= idTailMax, tail.allSatisfy(isIDByte) else { return nil }
+        return .liveMeeting(String(decoding: bytes[livePrefix.utf8.count...], as: UTF8.self))
+    }
+
+    private static func isIDByte(_ b: UInt8) -> Bool {
+        (b >= 0x61 && b <= 0x7A) || (b >= 0x41 && b <= 0x5A) || (b >= 0x30 && b <= 0x39) || b == 0x5F || b == 0x2D
+    }
+
+    /// A `cos-route:` link: the scheme exactly (lowercase), then the route, read from the URL's own string so nothing is
+    /// ever percent-decoded.
+    static func parse(_ url: URL) -> ControlRoute? {
+        let raw = Array(url.absoluteString.utf8), head = Array((scheme + ":").utf8)
+        guard raw.starts(with: head) else { return nil }
+        return route(String(decoding: raw[head.count...], as: UTF8.self))
+    }
+
+    /// This server's own Control Web address for a route (an older server's raw reply): http or https with no user or
+    /// password, the host exactly this Mac's loopback or `apiURL`'s host (compared after parsing, never as a pattern, so
+    /// 127.0.0.1.evil.example is not it), port 3141 or 3143 or `apiURL`'s, path /control, no query, and a fragment of `/`
+    /// plus the route. Anything else is nil and stays the web link it was.
+    static func parseSelf(_ url: URL, apiURL: String) -> ControlRoute? {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              parts.percentEncodedUser == nil, parts.percentEncodedPassword == nil,
+              let host = parts.host?.lowercased(), let port = parts.port,
+              parts.percentEncodedQuery == nil,
+              parts.percentEncodedPath == "/control" || parts.percentEncodedPath == "/control/",
+              let fragment = parts.percentEncodedFragment, fragment.utf8.first == UInt8(ascii: "/")
+        else { return nil }
+        let api = URLComponents(string: apiURL)
+        var hosts: Set<String> = ["127.0.0.1", "localhost", "::1", "[::1]"]
+        if let own = api?.host?.lowercased(), !own.isEmpty { hosts.insert(own) }
+        var ports: Set<Int> = [3141, 3143]
+        if let own = api?.port { ports.insert(own) }
+        guard hosts.contains(host), ports.contains(port) else { return nil }
+        return route(String(fragment.dropFirst()))
     }
 }

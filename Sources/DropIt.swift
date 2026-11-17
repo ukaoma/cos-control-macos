@@ -43,6 +43,11 @@ enum DropIt {
     static let cameBackCard = "Opened from your COS chat. The selected card is your drop."
     static let cameBackThread = "Opened from your COS chat. Your drop is a note on this thread."
     static let cameBackMemory = "Opened from your COS chat. Your drop waits in To review."
+    /// 0.5.403: a route link in a COS answer that opens nothing says why, on the line under the box (DropItThread's openURL).
+    static let routeLiveOffLine = "Live meetings are off in Settings."
+    static let routeNotLiveLine = "That meeting is not live now."
+    static let routeUncheckedLine = "COS could not check the live meeting. Try again."
+    static let routeUnknownLine = "That link does not open anything in COS Control."
     static let historySearch = "Search what you said"
     static let historyEmpty = "Nothing dropped yet. What you drop in the COS chat is listed here."
     static let historyMiss = "No drop matches. Try fewer words, or another kind or status."

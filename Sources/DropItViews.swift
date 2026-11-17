@@ -149,6 +149,11 @@ struct DropItComposerHooks {
     var loadAskModels: () async -> Void = {}
     /// 0.5.401: a card's heading. A Reply ready card shows its session's name (DropIt.cardTitle); every other card its own title.
     var cardTitle: (DropIt.Item) -> String? = { $0.title }
+    /// 0.5.403: a tapped route link in a COS answer. The window opens the place and answers nil, or answers the line that says
+    /// why nothing opened. The default (the render harness) opens nothing.
+    var openRoute: @MainActor (ControlRoute) async -> String? = { _ in DropIt.routeUnknownLine }
+    /// 0.5.403: this Mac's server address, so an older server's raw self-URL for a route counts as that route.
+    var selfAPI: () -> String? = { nil }
 }
 
 private struct DropItBottomPreference: PreferenceKey {
@@ -324,7 +329,27 @@ struct DropItThread: View {
     /// The move box's places arrived (they live in the window's model, not the store).
     @State private var moveOptionsLoaded = 0
 
-    var body: some View { thread }
+    var body: some View {
+        // 0.5.403: the thread's own open action. Only COS's two answer views route links (answerRouting); a Reply ready card,
+        // a drop or a session excerpt never carries a route link, so on them this changes nothing.
+        thread.environment(\.openURL, OpenURLAction { url in routeAction(url) })
+    }
+
+    /// 0.5.403: set on COS's own answers only (a thread entry and a local Ask card), never on session text (X1's rule).
+    private var answerRouting: COSMarkdownRouting { COSMarkdownRouting(selfAPI: actions.hooks.selfAPI()) }
+
+    /// 0.5.403: a link tapped in the thread. A `cos-route:` link (any letter case) is a place in this app: it goes to the
+    /// window, or is dropped with a line saying so, and never reaches the system opener. Every other link opens as before
+    /// (a web page in the browser).
+    private func routeAction(_ url: URL) -> OpenURLAction.Result {
+        guard url.scheme?.lowercased() == ControlRoute.scheme else { return .systemAction }
+        guard let route = ControlRoute.parse(url) else { store.line = DropIt.routeUnknownLine; return .discarded }
+        let open = actions.hooks.openRoute
+        // The window answers a reason, or nil: it opened (and cleared the line itself), or the tap went stale. A nil never
+        // writes, so a late answer to an older tap cannot wipe a newer tap's line (Codex 12:17).
+        Task { @MainActor in if let line = await open(route) { store.line = line } }
+        return .handled
+    }
 
     private var thread: some View {
         // 0.5.401 (typing lag): the chat's items once per pass (chatItems merges, filters and sorts the whole thread on every
@@ -633,6 +658,7 @@ struct DropItThread: View {
                             }
                             if !answer.isEmpty {
                                 COSMarkdownView(text: LensAnswerStructure.structure(answer)).font(COSType.body(13.5)).textSelection(.enabled)
+                                    .environment(\.cosMarkdownRouting, answerRouting)
                             } else {
                                 Text(entry.status == "running" ? "COS is answering." : entry.status == "completed" ? "This answer was not kept." : "This ask did not finish.")
                                     .font(COSType.body(13)).foregroundStyle(TodayInk.sub)
@@ -714,6 +740,7 @@ struct DropItThread: View {
                                 Text(DropIt.askFailedLine).font(COSType.body(13)).foregroundStyle(TodayInk.hot).fixedSize(horizontal: false, vertical: true)
                             } else if let answer = ask.answer, !answer.isEmpty {
                                 COSMarkdownView(text: LensAnswerStructure.structure(answer)).font(COSType.body(13.5)).foregroundStyle(TodayInk.ink).textSelection(.enabled)
+                                    .environment(\.cosMarkdownRouting, answerRouting)
                             } else {
                                 Text(DropIt.askWaiting).font(COSType.body(13)).foregroundStyle(TodayInk.sub)
                             }
