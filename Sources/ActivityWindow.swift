@@ -949,6 +949,9 @@ struct ActivityWindow: View {
                         if let destination { select(destination) } else { goHome() }
                     }, hostedInWindow: true, hostedInActivity: true, hub: settingsHubHost)
                         .frame(maxWidth: classicSettings ? 780 : .infinity, maxHeight: .infinity)
+                        // 0.5.402 (option B): every way out of Settings unmounts this panel (Back, Home, another section, the window
+                        // closing), and that is when a look chosen in it is drawn.
+                        .onDisappear { COSLook.applyChosen() }
                 } else if section == .sessions && (isolatedWorkPreview || showingLinkedSession) {
                     WorkSessionsView(store: handoffStore, isPreview: isolatedWorkPreview, onOpenWork: openHandoffWork, onOpenFullSession: openFullHandoffSession)
                 } else if isolatedWorkPreview, let selected = section, selected != .work, !(selected == .meetings && selectedLibraryRecordID != nil) {

@@ -1607,10 +1607,12 @@ extension View {
 
 /// 0.5.402: a look change redraws every themed window. The palette colours are fixed SwiftUI colours over dynamic NSColors, and
 /// SwiftUI resolves them again only when its environment changes; a look change is not one (a scratch repro on 2026-11-17: an
-/// unchanged appearance left the view stale, a look-keyed identity redrew it). So the themed content takes the look as its
-/// identity: on a switch it is built again with the new colours. What a window owns above its theme (the page shown, Settings
-/// open) is kept; the content's own scroll and transient state start fresh, once, when the look is switched.
+/// unchanged appearance left the view stale, a look-keyed identity redrew it). So the themed content takes the DRAWN look
+/// (COSLook.appliedKey) as its identity, and is built again with the new colours when that changes: at launch, and when he leaves
+/// Settings after choosing (option B, lead 2026-11-17), never while he is in Settings. What a window owns above its theme (the
+/// page shown) is kept; the content's own scroll and transient state start fresh that once.
 private struct COSLookRebuild: ViewModifier {
-    @AppStorage(COSLook.defaultsKey) private var lookRaw = ""
-    func body(content: Content) -> some View { content.id(COSLook.parse(lookRaw)) }
+    @AppStorage(COSLook.appliedKey) private var appliedRaw = ""
+    init() { _ = COSLook.current }  // the launch apply runs before the first body reads the key
+    func body(content: Content) -> some View { content.id(COSLook.parse(appliedRaw)) }
 }

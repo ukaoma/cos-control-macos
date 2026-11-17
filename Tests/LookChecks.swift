@@ -60,20 +60,49 @@ import SwiftUI
         return read
     }
 
+    /// Notices a rebuild: each mounted copy records its own @State object.
+    final class Box {}
+    nonisolated(unsafe) static var seen = Set<ObjectIdentifier>()
+    struct StateProbe: View {
+        @State private var box = Box()
+        var body: some View {
+            Rectangle().fill(TodayInk.accent).frame(width: 40, height: 40).onAppear { LookChecks.seen.insert(ObjectIdentifier(box)) }
+        }
+    }
+    static func scrollView(in view: NSView) -> NSScrollView? {
+        if let s = view as? NSScrollView { return s }
+        for sub in view.subviews { if let s = scrollView(in: sub) { return s } }
+        return nil
+    }
+
     static func main() async {
         NSApplication.shared.setActivationPolicy(.prohibited)
         let defaults = UserDefaults.standard
-        defaults.removeObject(forKey: COSLook.defaultsKey)
+        // Second run (Tests/run-look.sh): a choice left waiting at quit is drawn at the next launch, before anything else reads it.
+        if CommandLine.arguments.contains("--launch") {
+            defaults.set("espresso", forKey: COSLook.defaultsKey); defaults.set("amber", forKey: COSLook.appliedKey)
+            check(COSLook.current == .espresso && COSLook.chosen == .espresso && COSLook.pendingLine == nil,
+                  "[launch] a look chosen before quit is drawn at the next launch")
+            defaults.removeObject(forKey: COSLook.defaultsKey); defaults.removeObject(forKey: COSLook.appliedKey)
+            print("look launch checks: \(passed) passed")
+            print("PASS: look launch checks complete")
+            return
+        }
+        defaults.removeObject(forKey: COSLook.defaultsKey); defaults.removeObject(forKey: COSLook.appliedKey)
 
-        // The stored choice.
-        check(COSLook.defaultsKey == "cos.look", "[key] the look is kept under cos.look")
-        check(COSLook.current == .amber, "[default] with nothing stored the look is Amber")
+        // The stored choice and the drawn look (option B, lead 2026-11-17 08:1x).
+        check(COSLook.defaultsKey == "cos.look" && COSLook.appliedKey == "cos.look.applied", "[key] the choice is kept under cos.look, the drawn look under cos.look.applied")
+        check(COSLook.current == .amber && COSLook.chosen == .amber, "[default] with nothing stored the look is Amber")
         for raw in ["amber", "", "Espresso", "ESPRESSO", "dark", "espresso "] { check(COSLook.parse(raw) == .amber, "[default] anything but espresso is Amber: \(raw)") }
         check(COSLook.parse("espresso") == .espresso && COSLook.parse(nil) == .amber, "[parse] espresso is Espresso; missing is Amber")
         let token = NotificationCenter.default.addObserver(forName: COSLook.didChange, object: nil, queue: nil) { _ in LookChecks.heard += 1 }
         COSLook.set(.espresso)
-        check(defaults.string(forKey: COSLook.defaultsKey) == "espresso" && COSLook.current == .espresso && heard == 1, "[stored] Espresso is stored, read back and announced")
-        COSLook.set(.amber)
+        check(defaults.string(forKey: COSLook.defaultsKey) == "espresso" && COSLook.chosen == .espresso && COSLook.current == .amber && heard == 1,
+              "[pending] the tap saves Espresso and announces it; the windows still draw Amber")
+        check(COSLook.pendingLine == "Espresso applies when you leave Settings.", "[pending] the row says the look applies when he leaves Settings: \(COSLook.pendingLine ?? "none")")
+        COSLook.applyChosen()
+        check(COSLook.current == .espresso && COSLook.pendingLine == nil, "[apply] leaving Settings draws the chosen look")
+        COSLook.set(.amber); COSLook.applyChosen()
         check(defaults.string(forKey: COSLook.defaultsKey) == "amber" && COSLook.current == .amber && heard == 2,
               "[stored] Amber is stored explicitly, so a later default never overrides the choice")
         NotificationCenter.default.removeObserver(token)
@@ -93,7 +122,7 @@ import SwiftUI
             ("ok", TodayInk.ok, (0x1f6b3d, 0x6ccf8f), (0x1f6b3d, 0x6ccf8f)),
         ]
         for look in COSLook.allCases {
-            COSLook.set(look)
+            COSLook.set(look); COSLook.applyChosen()
             for (name, color, amber, espresso) in cases {
                 let want = look == .amber ? amber : espresso
                 check(near(rgb(NSColor(color), .aqua), hex(want.0)), "[\(look.rawValue) light] \(name)")
@@ -101,10 +130,10 @@ import SwiftUI
             }
         }
 
-        // The repaint: a drawn view takes the new look after the Settings row's set and refresh, with no rebuild. A window that
-        // follows the system (nil appearance, as his windows do) is drawn too, and keeps following it after the refresh. Each drawing
-        // is compared with a control of its expected colour, drawn in the same window and read the same way.
-        COSLook.set(.amber)
+        // The tap and leaving Settings, drawn. After the tap nothing is rebuilt (a typed draft and the page stay); after leaving,
+        // the same view draws the new look. Each drawing is compared with a plain AppKit control read the same way. A window that
+        // follows the system (nil appearance, as his windows do) is drawn too.
+        COSLook.set(.amber); COSLook.applyChosen()
         for appearance in [NSAppearance.Name.aqua, .darkAqua, nil] {
             let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 40, height: 40), styleMask: [.borderless], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
@@ -113,25 +142,67 @@ import SwiftUI
             let side = (appearance == nil ? "system " : "") + (dark ? "dark" : "light")
             let amberControl = control(dark ? 0xf29a45 : 0xa8481a, in: window), espressoControl = control(dark ? 0xd9b06a : 0x89662d, in: window)
             check(zip(amberControl, espressoControl).contains { abs($0 - $1) > 12 }, "[repaint \(side)] the Amber and Espresso controls read apart: \(amberControl) and \(espressoControl)")
-            let host = NSHostingView(rootView: Rectangle().fill(TodayInk.accent).frame(width: 40, height: 40).cosControlTheme())
+            seen = []
+            let host = NSHostingView(rootView: StateProbe().cosControlTheme())
             window.contentView = host
             host.frame = NSRect(x: 0, y: 0, width: 40, height: 40)
             pump(1.0)
             var got = middlePixel(host)
             print("look diagnostic [\(side)]: Amber control \(amberControl), Espresso control \(espressoControl), accent view \(got)")
             check(near(got, amberControl, 2), "[repaint \(side)] the first drawing is Amber (control \(amberControl)), drew \(got)")
-            COSLook.set(.espresso); COSLook.refreshOpenWindows(); pump(1.0)
+            COSLook.set(.espresso); pump(1.0)
             got = middlePixel(host)
-            check(near(got, espressoControl, 2), "[repaint \(side)] after choosing Espresso the same view draws Espresso (control \(espressoControl)), no rebuild; drew \(got)")
-            COSLook.set(.amber); COSLook.refreshOpenWindows(); pump(1.0)
+            check(near(got, amberControl, 2) && seen.count == 1, "[tap \(side)] after the tap, still Amber and not rebuilt (what he typed stays); drew \(got), copies \(seen.count)")
+            COSLook.applyChosen(); pump(1.0)
+            got = middlePixel(host)
+            check(near(got, espressoControl, 2), "[repaint \(side)] after leaving Settings the same view draws Espresso (control \(espressoControl)); drew \(got)")
+            COSLook.set(.amber); COSLook.applyChosen(); pump(1.0)
             got = middlePixel(host)
             check(near(got, amberControl, 2), "[repaint \(side)] and back to Amber (control \(amberControl)); drew \(got)")
-            check(window.appearance?.name == appearance, "[repaint \(side)] the window keeps its own appearance (nil stays nil) after the refresh")
+            check(window.appearance?.name == appearance, "[repaint \(side)] the window keeps its own appearance (nil stays nil)")
             window.contentView = nil
             window.close()
         }
 
-        defaults.removeObject(forKey: COSLook.defaultsKey)
+        // The page does not move: a scrolled page keeps its offset after the tap.
+        do {
+            let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 60, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: ScrollView { VStack(spacing: 0) { ForEach(0..<40, id: \.self) { _ in Rectangle().fill(TodayInk.panel).frame(height: 40) } } }
+                .frame(width: 60, height: 200).cosControlTheme())
+            window.contentView = host
+            host.frame = NSRect(x: 0, y: 0, width: 60, height: 200)
+            pump(1.0)
+            let scroll = scrollView(in: host)
+            scroll?.contentView.scroll(to: NSPoint(x: 0, y: 300)); if let scroll { scroll.reflectScrolledClipView(scroll.contentView) }
+            pump(0.4)
+            let before = scroll?.contentView.bounds.origin.y ?? -1
+            COSLook.set(.espresso); pump(1.0)
+            let after = scrollView(in: host)?.contentView.bounds.origin.y ?? -2
+            check(scroll != nil && before == 300 && after == before, "[tap] the page keeps its scroll offset after the tap: \(before) then \(after)")
+            COSLook.set(.amber); COSLook.applyChosen()
+            window.contentView = nil
+            window.close()
+        }
+
+        // Leaving Settings: the panel carrying the hook is unmounted (Back, Home, another section), or its window closes.
+        for route in ["panel unmounted", "window closed"] {
+            let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 40, height: 40), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: AnyView(StateProbe().onDisappear { COSLook.applyChosen() }))
+            window.contentView = host
+            host.frame = NSRect(x: 0, y: 0, width: 40, height: 40)
+            pump(0.8)
+            COSLook.set(.espresso); pump(0.3)
+            if route == "panel unmounted" { host.rootView = AnyView(EmptyView()) } else { window.close(); window.contentView = nil }
+            pump(0.8)
+            check(COSLook.current == .espresso, "[leave] \(route): the chosen look is drawn")
+            COSLook.set(.amber); COSLook.applyChosen()
+            window.contentView = nil
+            window.close()
+        }
+
+        defaults.removeObject(forKey: COSLook.defaultsKey); defaults.removeObject(forKey: COSLook.appliedKey)
         print("look checks: \(passed) passed")
         print("PASS: look checks complete")
     }

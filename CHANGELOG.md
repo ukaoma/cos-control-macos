@@ -3,6 +3,8 @@
 Matched with server 7.0.53 (installed first, 2026-11-17). Roll back as a pair.
 
 - Amber is the default look, with a switch back to Espresso in Settings, General, App, Look. The choice is kept only in this app's own settings (cos.look), survives updates, and is never sent, logged or counted.
+- A new look is saved at the tap and takes effect when you leave Settings, by any way out (Back, Home, another section, closing the window, or quitting). Until then the row says so, nothing you typed in Settings is lost, and the page stays where it was.
+- When the look changes, each open window is drawn again in it: a scroll position or an opened section inside a window starts fresh that once.
 - Amber's colours are COS Control Web's amber values in light and dark. Ten Activity colours with no web equivalent use role mappings. Espresso is exactly 0.5.401's palette.
 - Words on a gold fill use a matching on-gold colour (white on Amber's light accent). The rail mark takes the amber mark colour.
 - Unchanged in both looks: the session pet's colours, the menu bar icon, the build-up animation, Drop it bubbles, the Memories pane, and the section, provider and status colours and the chart and meter category colours.

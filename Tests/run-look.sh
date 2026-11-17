@@ -21,4 +21,8 @@ OUT="$(env "${RUN_ENV[@]}" "$DIR/look-checks")" || { print -r -- "$OUT"; exit 1;
 print -r -- "$OUT"
 [[ "$OUT" == *"PASS: look checks complete" ]] || { print -u2 "the look checks did not finish"; exit 1; }
 COUNT="${${OUT##*look checks: }%% passed*}"
-(( COUNT >= 67 )) || { print -u2 "look checks ran only $COUNT (expected at least 67)"; exit 1; }
+(( COUNT >= 75 )) || { print -u2 "look checks ran only $COUNT (expected at least 75)"; exit 1; }
+# A second launch of the same binary: a look chosen before quit is drawn at the next launch.
+OUT2="$(env "${RUN_ENV[@]}" "$DIR/look-checks" --launch)" || { print -r -- "$OUT2"; exit 1; }
+print -r -- "$OUT2"
+[[ "$OUT2" == *"PASS: look launch checks complete" ]] || { print -u2 "the look launch check did not finish"; exit 1; }

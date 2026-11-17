@@ -1651,7 +1651,7 @@ struct SessionUsageCalendar: View {
     @State private var gridWidth: CGFloat = 0
     @Environment(\.colorScheme) private var colorScheme
     /// 0.5.402 (Q1 2026-11-17): the look, observed, so a switch redraws the cells with the right figure colour and cap.
-    @AppStorage(COSLook.defaultsKey) private var cosLookRaw = ""
+    @AppStorage(COSLook.appliedKey) private var cosLookRaw = ""
     private static let names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
     private static let marginWidth: CGFloat = 150
 

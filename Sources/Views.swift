@@ -15,15 +15,34 @@ private func adaptiveNSColor(light: NSColor, dark: NSColor) -> NSColor {
 /// (server 7.0.53, light and dark blocks); Espresso's are exactly the values these palettes had before.
 enum COSLook: String, CaseIterable, Sendable {
     case amber, espresso
+    /// The choice he made (the Look row's tick). Saved at the tap.
     static let defaultsKey = "cos.look"
+    /// The look the windows draw. It follows the choice at launch and when he leaves Settings (lead 2026-11-17, option B), so
+    /// nothing is rebuilt while he is in Settings: what he typed there stays and the page does not move.
+    static let appliedKey = "cos.look.applied"
     static let didChange = Notification.Name("COSLookDidChange")
     static func parse(_ raw: String?) -> COSLook { raw == COSLook.espresso.rawValue ? .espresso : .amber }
-    static var current: COSLook { parse(UserDefaults.standard.string(forKey: defaultsKey)) }
-    /// Stores the choice explicitly (a later default change never overrides a choice he made) and tells open windows.
+    /// Once per launch, before anything is drawn with it: the windows draw the choice (quit and relaunch applies a pending one).
+    private static let applyAtLaunch: Void = { UserDefaults.standard.set(chosen.rawValue, forKey: appliedKey) }()
+    /// What the windows draw now.
+    static var current: COSLook { _ = applyAtLaunch; return parse(UserDefaults.standard.string(forKey: appliedKey)) }
+    /// What he chose; it differs from `current` only between the tap and leaving Settings.
+    static var chosen: COSLook { parse(UserDefaults.standard.string(forKey: defaultsKey)) }
+    /// Saves the choice explicitly (a later default change never overrides a choice he made). It is drawn when he leaves Settings.
     static func set(_ look: COSLook) {
+        _ = applyAtLaunch
         UserDefaults.standard.set(look.rawValue, forKey: defaultsKey)
         NotificationCenter.default.post(name: didChange, object: nil)
     }
+    /// Leaving Settings, by any route: the windows take the chosen look. The themed content is rebuilt (COSLookRebuild keys on
+    /// the applied look) and the AppKit side redraws. Nothing happens when the choice is already drawn.
+    @MainActor static func applyChosen() {
+        guard chosen != current else { return }
+        UserDefaults.standard.set(chosen.rawValue, forKey: appliedKey)
+        refreshOpenWindows()
+    }
+    /// The Look row's plain line while a choice waits for him to leave Settings.
+    static var pendingLine: String? { chosen == current ? nil : chosen.title + " applies when you leave Settings." }
     var title: String { self == .amber ? "Amber" : "Espresso" }
     /// The AppKit side of a switch: each opaque window's backing colour is set again and every window draws again. The SwiftUI
     /// content is rebuilt by cosControlTheme's look-keyed identity (COSLookRebuild, COSBrand.swift); setting a window to the
@@ -4304,9 +4323,15 @@ private extension ControlPanel {
                 }
                 // 0.5.402 (Miles 2026-11-16 23:39): Amber is the default; Espresso is the look through 0.5.401. Kept on this Mac only.
                 hubRow("HUB-LK") {
-                    COSDropdown(hubLabel("HUB-LK"), selection: Binding(get: { COSLook.parse(cosLookRaw) }, set: { COSLook.set($0); COSLook.refreshOpenWindows() }),
-                                options: COSLook.allCases.map { COSDropdownOption($0, $0.title) }, showsLabel: false)
-                        .frame(width: 200)
+                    VStack(alignment: .trailing, spacing: 4) {
+                        COSDropdown(hubLabel("HUB-LK"), selection: Binding(get: { COSLook.parse(cosLookRaw) }, set: { COSLook.set($0) }),
+                                    options: COSLook.allCases.map { COSDropdownOption($0, $0.title) }, showsLabel: false)
+                            .frame(width: 200)
+                        // Option B (lead 2026-11-17 08:1x): the tick moves at once; the window takes the look when he leaves Settings.
+                        if !cosLookRaw.isEmpty, let line = COSLook.pendingLine {
+                            Text(line).font(COSType.body(11)).foregroundStyle(COSPalette.subtle).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
             }
             .disabled(model.busy)
