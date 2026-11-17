@@ -353,6 +353,18 @@ struct MarkdownContract {
         expect(drawn.flatMap(links) == [fixtureURL, fixtureURL] && ControlRoute.parse(fixtureURL) == .liveMeeting(fixtureID), "[fixture] two route links to his meeting: \(drawn.flatMap(links))")
         let fenced = COSMarkdownParser.parse("Type this:\n```\n[Open the live meeting](cos-route:meetings/live/\(fixtureID))\n```")
         expect(fenced == [.paragraph("Type this:"), .code("[Open the live meeting](cos-route:meetings/live/\(fixtureID))")], "[fixture] inside a fence the token is a code block, never drawn as a link: \(fenced)")
+        // X1's tilde fixture (cos-route-links.test.ts 'code spans and fences are never touched'): the server protects ~~~
+        // fences as well as ```, so the Mac must too. A ~~~ block closes only at ~~~, never at a ``` line inside it.
+        let tilde = COSMarkdownParser.parse("~~~\nhttp://127.0.0.1:3141/control#/meetings/live/\(fixtureID)\n~~~")
+        expect(tilde == [.code("http://127.0.0.1:3141/control#/meetings/live/\(fixtureID)")], "[fixture] X1's ~~~ fixture is one code block, verbatim: \(tilde)")
+        let tildeToken = COSMarkdownParser.parse("Type this:\n~~~\n[Open the live meeting](cos-route:meetings/live/\(fixtureID))\n~~~\nafter")
+        expect(tildeToken == [.paragraph("Type this:"), .code("[Open the live meeting](cos-route:meetings/live/\(fixtureID))"), .paragraph("after")],
+               "[fixture] inside a ~~~ fence the token is a code block, never drawn as a link: \(tildeToken)")
+        let mixed = COSMarkdownParser.parse("~~~ md\n```\n[x](cos-route:meetings/live/\(fixtureID))\n~~~")
+        expect(mixed == [.code("```\n[x](cos-route:meetings/live/\(fixtureID))")], "[fixture] a ``` line inside a ~~~ fence is code, the ~~~ closes it: \(mixed)")
+        expect(COSMarkdownParser.parse("~~~\nunclosed [x](cos-route:meetings/live/\(fixtureID))") == [.code("unclosed [x](cos-route:meetings/live/\(fixtureID))")],
+               "[fixture] an unclosed ~~~ fence takes the rest as code")
+        expect(COSMarkdownParser.looksLikeDocument("~~~\ncode\n~~~"), "[fixture] a ~~~ fence makes a document, like ```")
         let noAPI = COSMarkdownParser.inline("[link](http://127.0.0.1:3141/control#/meetings/live/\(id))", routes: true)
         expect(links(noAPI) == [URL(string: "http://127.0.0.1:3141/control#/meetings/live/\(id)")!], "[self url] without selfAPI a self URL is an ordinary web link")
     }

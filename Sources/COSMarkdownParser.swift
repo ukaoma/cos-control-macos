@@ -171,10 +171,17 @@ enum COSMarkdownParser {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("#") && headingLevel(line) != nil { return true }
             if line.hasPrefix("|") && line.hasSuffix("|") { return true }
-            if line.hasPrefix("```") || line.hasPrefix("<details") { return true }
+            if fenceMarker(line) != nil || line.hasPrefix("<details") { return true }
             if line.hasPrefix("- ") || line.hasPrefix("* ") || orderedPrefix(line) != nil { return true }
         }
         return false
+    }
+
+    /// The marker a trimmed line opens a fence with: ``` or ~~~ (anything after it is the info string), or nil.
+    static func fenceMarker(_ line: String) -> String? {
+        if line.hasPrefix("```") { return "```" }
+        if line.hasPrefix("~~~") { return "~~~" }
+        return nil
     }
 
     private static func parseBlocks(_ lines: ArraySlice<String>) -> [COSMarkdownBlock] {
@@ -199,12 +206,13 @@ enum COSMarkdownParser {
 
             if line.isEmpty { flushParagraph(); i += 1; continue }
 
-            // Fenced code
-            if line.hasPrefix("```") {
+            // Fenced code: ``` or ~~~, closed by the same marker (or the end). 0.5.402: tilde fences too, as X1's server
+            // grammar protects both (cos-route-links.ts CODE), so a route link inside a ~~~ block stays code on the Mac.
+            if let fence = fenceMarker(line) {
                 flushParagraph()
                 var body: [String] = []
                 var j = i + 1
-                while j < lines.endIndex, !lines[j].trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+                while j < lines.endIndex, !lines[j].trimmingCharacters(in: .whitespaces).hasPrefix(fence) {
                     body.append(lines[j]); j += 1
                 }
                 blocks.append(.code(body.joined(separator: "\n")))
