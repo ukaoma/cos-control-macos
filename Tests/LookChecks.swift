@@ -25,6 +25,15 @@ import Vision
         return out
     }
     static func hex(_ value: UInt32) -> [Int] { [Int((value >> 16) & 0xff), Int((value >> 8) & 0xff), Int(value & 0xff)] }
+    /// WCAG contrast of two sRGB colours (0 to 255).
+    static func planContrast(_ a: [Int], _ b: [Int]) -> Double {
+        func lum(_ c: [Int]) -> Double {
+            let l = c.map { v -> Double in let s = Double(v) / 255; return s <= 0.03928 ? s / 12.92 : pow((s + 0.055) / 1.055, 2.4) }
+            return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]
+        }
+        let x = lum(a), y = lum(b)
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
     static func near(_ a: [Int], _ b: [Int], _ tolerance: Int = 3) -> Bool { a.count == 3 && b.count == 3 && zip(a, b).allSatisfy { abs($0 - $1) <= tolerance } }
 
     static func pump(_ seconds: Double = 0.4) {
@@ -323,6 +332,44 @@ import Vision
                 check(near(rgb(NSColor(color), .darkAqua), hex(want.1)), "[\(look.rawValue) dark] \(name)")
             }
         }
+
+        // Plan-only Claude ink (403 proposal): both ids, in both looks and appearances. These are separate
+        // from SessionUsageChart.seriesColor: changing chart colours cannot satisfy these checks.
+        for look in COSLook.allCases {
+            COSLook.set(look); COSLook.applyChosen()
+            for provider in ["claude", "claude_desktop"] {
+                let ink = NSColor(PlanRulerStyle.color(provider))
+                check(near(rgb(ink, .aqua), [180, 95, 38], 1), "[plan \(look.rawValue) light] \(provider) orange")
+                // The lead 12:1x: 4.5:1 or better against the plan ruler's card (COSPalette.card), in each look and appearance.
+                for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                    let r = planContrast(rgb(ink, appearance), rgb(NSColor(COSPalette.card), appearance))
+                    check(r >= 4.5, "[plan \(look.rawValue) \(appearance == .aqua ? "light" : "dark")] \(provider) orange \(String(format: "%.2f", r)):1 on the card, under 4.5")
+                }
+                check(near(rgb(ink, .darkAqua), [226, 146, 92], 1), "[plan \(look.rawValue) dark] \(provider) orange")
+                for state in ["fresh", "older", "limit", "reading", "not_read", "failed", "paused"] {
+                    let line = PlanLine(provider: provider, name: provider, state: state, usedPct: 48, gonePct: 17,
+                                        windowWords: "", short: "", shortLong: "", long: "Older reading: yesterday 10:50 PM.",
+                                        quiet: "", readAt: nil, estimate: nil)
+                    check(PlanRulerStyle.fillOpacity(line) == (state == "older" ? 0.55 : 1), "[plan] \(provider) \(state) opacity")
+                    if state == "limit" {
+                        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                            check(near(rgb(NSColor(PlanRulerStyle.fill(line, color: PlanRulerStyle.color(provider))), appearance),
+                                       rgb(NSColor(COSPalette.danger), appearance), 1), "[plan] \(provider) limit keeps native danger fill")
+                        }
+                    }
+                }
+            }
+            for provider in ["codex", "cursor"] {
+                for state in ["fresh", "older", "limit"] {
+                    let line = PlanLine(provider: provider, name: provider, state: state, usedPct: 48, gonePct: nil,
+                                        windowWords: "", short: "", shortLong: "", long: "", quiet: "", readAt: nil, estimate: nil)
+                    check(PlanRulerStyle.fillOpacity(line) == 1, "[plan] \(provider) \(state) unchanged")
+                }
+            }
+        }
+        // The plan block above leaves the last look (Espresso) applied; the drawn checks below start from Amber (U1 12:12).
+        COSLook.set(.amber); COSLook.applyChosen()
+        check(COSLook.current == .amber && COSLook.chosen == .amber, "[plan] the plan checks leave Amber drawn for the checks after them")
 
         // The tap and leaving Settings, drawn. After the tap nothing is rebuilt (a typed draft and the page stay); after leaving,
         // the same view draws the new look. Each drawing is compared with a plain AppKit control read the same way. A window that
