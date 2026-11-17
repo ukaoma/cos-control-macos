@@ -426,7 +426,8 @@ import SwiftUI
             guard probe.calls == [false, true, true] else { fatalError("plan: an offscreen store read") }
             probe.done = true
         }
-        let deadline = Date().addingTimeInterval(10)
+        // 30 s, not 10: a wall-clock bound only, so the run cannot hang (merge-3b 2026-11-17, load 13, swap 20.6 of 21.5 GB).
+        let deadline = Date().addingTimeInterval(30)
         while !probe.done && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         guard probe.done else { fatalError("plan: the store run did not finish") }
         // 0.5.402 (Miles 2026-11-17, Usage kept open overnight showed a 10:50 PM pause at 6:55 AM): the window gate and the
