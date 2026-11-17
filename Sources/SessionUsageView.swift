@@ -2094,15 +2094,27 @@ final class PlanRulerStore: ObservableObject {
     private var flightRefresh = false
     private var generation = 0
     private var pendingRefresh: Bool?
-    /// One wake while visible: at the next pause or limit end (then one read), or at midnight (a redraw, no read).
+    /// One wake while visible: at the next pause or limit end, the next older mark or a deferred uncover read (then one
+    /// read), or at midnight (a redraw, no read).
     private var wake: Task<Void, Never>?
+    /// When the last helper read started and when a read last answered on the page: the uncover cap's inputs.
+    private var lastSpawn: Date?
+    private var lastAnswered: Date?
+    /// An uncover read put off by the cap. Kept until a read is asked for or the page hides, so a cancelled read
+    /// finishing in the meantime (which reschedules the wake) cannot drop it.
+    private var deferredRead: Date?
+    /// The uncover cap (PlanRulerPresentation.uncoverGap); the render harness shortens it.
+    var uncoverGap = PlanRulerPresentation.uncoverGap
 
     /// A change of the Usage page's visibility. Hidden to visible reads once (the server decides whether its reading is old
-    /// enough to read again); a repeated "visible" does nothing; hidden cancels the read in flight and the wake.
+    /// enough to read again), at most one helper read a minute: inside the minute it reads after it, or not at all when the
+    /// last read already answered. A repeated "visible" does nothing; hidden cancels the read in flight and the wake.
     func setVisible(_ value: Bool) {
         guard !offscreen, visible != value else { return }
         visible = value; now = clock()
-        if value { _ = requestRead(refresh: false) } else { pendingRefresh = nil; invalidateRead(); wake?.cancel(); wake = nil }
+        guard value else { pendingRefresh = nil; deferredRead = nil; invalidateRead(); wake?.cancel(); wake = nil; return }
+        let at = PlanRulerPresentation.uncoverRead(now: now, lastSpawn: lastSpawn, lastAnswered: lastAnswered, gap: uncoverGap)
+        if let at, at <= now { _ = requestRead(refresh: false) } else { deferredRead = at; scheduleWake() }
     }
     /// The page's Refresh and the harness: one read at a time; a trigger while one is in flight is answered by it.
     func load(refresh: Bool) async {
@@ -2124,6 +2136,7 @@ final class PlanRulerStore: ObservableObject {
     }
     private func requestRead(refresh: Bool) -> (Int, Task<Void, Never>, PlanReadCancellation)? {
         guard !offscreen else { return nil }
+        deferredRead = nil // this read, or the one successor queued below, answers a put-off uncover
         if readTask != nil {
             // A cancelled read still draining: one successor after it, never two readers at once. A live read answers this,
             // unless this is Refresh and the live read is an ordinary one: then Refresh follows it, once.
@@ -2137,7 +2150,7 @@ final class PlanRulerStore: ObservableObject {
         pendingRefresh = nil
         generation += 1
         let id = generation, cancellation = PlanReadCancellation(), reader = read
-        flight = id; flightRefresh = refresh; readCancellation = cancellation; loading = true; now = clock()
+        flight = id; flightRefresh = refresh; readCancellation = cancellation; loading = true; now = clock(); lastSpawn = now
         wake?.cancel(); wake = nil
         let task = Task { [weak self] in
             let result: Result<PlanPane, Error>
@@ -2150,6 +2163,7 @@ final class PlanRulerStore: ObservableObject {
     private func finishRead(_ id: Int, cancellation: PlanReadCancellation, result: Result<PlanPane, Error>) {
         guard flight == id else { return }
         if !cancellation.isCancelled, generation == id {
+            lastAnswered = clock()
             switch result {
             case .success(let answer):
                 pane = answer; lastPane = answer; failed = false
@@ -2169,15 +2183,17 @@ final class PlanRulerStore: ObservableObject {
             scheduleWake()
         }
     }
-    /// While visible, one wake: just after the earliest pause or limit end ahead (then one ordinary read), or else just
-    /// after midnight (only a redraw, so "Read 10:50 PM." becomes "Read yesterday 10:50 PM."; no read, no helper). A past
-    /// end never schedules anything, so an old answer cannot make it read in a loop.
+    /// While visible, one wake: just after the earliest pause or limit end, older mark or deferred uncover read ahead
+    /// (then one ordinary read), or else just after midnight (only a redraw, so "Read 10:50 PM." becomes "Read yesterday
+    /// 10:50 PM."; no read, no helper). A past end or mark never schedules anything, so an old answer cannot make it read
+    /// in a loop.
     private func scheduleWake() {
         wake?.cancel(); wake = nil
         guard visible, !offscreen else { return }
         let at = clock()
         let midnight = PlanRulerPresentation.nextMidnight(after: at)
-        let end = PlanRulerPresentation.nextEnd(pane, now: at).flatMap { $0 <= midnight ? $0 : nil }
+        let end = [PlanRulerPresentation.nextEnd(pane, now: at), PlanRulerPresentation.nextOlder(pane, now: at), deferredRead]
+            .compactMap { $0 }.min().flatMap { $0 <= midnight ? $0 : nil }
         let delay = max(0, (end ?? midnight).timeIntervalSince(at)) + 1
         let id = generation
         wake = Task { [weak self] in

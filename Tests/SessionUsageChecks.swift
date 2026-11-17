@@ -2360,6 +2360,24 @@ extension Checks {
         check(P.current(pane, now: morning, timeZone: chicago) == pane, "plan: a pane with nothing ended is unchanged")
         check(P.nextEnd(kept, now: before) == P.parse("2026-11-17T05:50:21.000Z") && P.nextEnd(kept, now: morning) == nil && P.nextEnd(pane, now: before) == nil,
               "plan: one wake at the next end ahead; none for an end already past")
+        // The older mark: 25 minutes after a fresh line's read (the server's USAGE_STALE_MS), only while still ahead.
+        let read = P.parse("2026-11-14T16:03:55Z")!
+        check(P.olderAfter == 25 * 60, "plan: the older mark is the server's 25 minutes")
+        check(P.nextOlder(pane, now: read) == read.addingTimeInterval(25 * 60) && P.nextOlder(pane, now: read.addingTimeInterval(25 * 60)) == nil
+              && P.nextOlder(nil, now: read) == nil, "plan: one wake at a fresh line's older mark; none once it has passed")
+        check(P.nextOlder(kept, now: before) == nil, "plan: only a fresh line has an older mark")
+        // The uncover cap: at most one helper read a minute from uncovering.
+        let t0 = P.parse("2026-11-17T12:00:00Z")!
+        check(P.uncoverGap == 60, "plan: the uncover cap is a minute")
+        check(P.uncoverRead(now: t0, lastSpawn: nil, lastAnswered: nil) == t0, "plan: the first uncover reads now")
+        check(P.uncoverRead(now: t0.addingTimeInterval(60), lastSpawn: t0, lastAnswered: nil) == t0.addingTimeInterval(60)
+              && P.uncoverRead(now: t0.addingTimeInterval(61), lastSpawn: t0, lastAnswered: t0.addingTimeInterval(1)) == t0.addingTimeInterval(61)
+              && P.uncoverRead(now: t0.addingTimeInterval(60), lastSpawn: t0, lastAnswered: t0.addingTimeInterval(1)) == t0.addingTimeInterval(60), "plan: an uncover a minute after the last read reads now")
+        check(P.uncoverRead(now: t0.addingTimeInterval(20), lastSpawn: t0, lastAnswered: t0.addingTimeInterval(2)) == nil, "plan: inside the minute, an answered read keeps the page as is")
+        check(P.uncoverRead(now: t0.addingTimeInterval(20), lastSpawn: t0, lastAnswered: nil) == t0.addingTimeInterval(60)
+              && P.uncoverRead(now: t0.addingTimeInterval(20), lastSpawn: t0, lastAnswered: t0.addingTimeInterval(-5)) == t0.addingTimeInterval(60),
+              "plan: inside the minute, an unanswered read is put off until the minute is up")
+        check(P.uncoverRead(now: t0.addingTimeInterval(-30), lastSpawn: t0, lastAnswered: nil) == t0.addingTimeInterval(-30), "plan: a clock that went back reads now")
         // The estimate is the server's, labelled by the view, with its arithmetic. Hidden while reading.
         check(P.estimates(pane, loading: false) == ["At this week's average pace, Codex reaches its limit about 4:30 PM, before it resets tonight 10:31 PM. Worked out from 96% used in 6 days 11.5 hours of 7 days, about 0.6% an hour."], "plan: the estimate carries its arithmetic")
         check(P.estimates(pane, loading: true) == ["No estimate: reading."], "plan: no estimate while reading")

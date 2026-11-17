@@ -306,14 +306,18 @@ import SwiftUI
         // just after a pause ends while visible, none again without a new end, and none at all once hidden.
         @MainActor final class VisProbe { var calls = 0; var withUntil = false; var done = false }
         let vp = VisProbe()
+        // The uncover cap is off here (this run is about the gate and the end wake); it has its own run below.
         let vis = PlanRulerStore(read: { _ in
             vp.calls += 1
             guard vp.withUntil else { return planPane }
             var first = planPane.lines[0]
-            first.until = ISO8601DateFormatter().string(from: Date().addingTimeInterval(0.3))
+            // Fractional seconds: a whole-second stamp could land the end up to a second early, already past.
+            let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            first.until = f.string(from: Date().addingTimeInterval(0.3))
             return PlanPane(protocolVersion: planPane.protocolVersion, now: planPane.now, readAt: planPane.readAt, closest: planPane.closest,
                             others: planPane.others, lines: [first] + Array(planPane.lines.dropFirst()))
         })
+        vis.uncoverGap = 0
         Task { @MainActor in
             func settle(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
             vis.setVisible(true); await settle(0.2)
@@ -359,6 +363,7 @@ import SwiftUI
             if gate.fails.contains(n) { throw CocoaError(.fileReadUnknown) }
             return answer(n)
         })
+        held.uncoverGap = 0 // the cap has its own run below; this one is about ownership
         Task { @MainActor in
             func until(_ what: String, _ ok: () -> Bool) async {
                 for _ in 0..<400 { if ok() { return }; try? await Task.sleep(nanoseconds: 5_000_000) }
@@ -415,6 +420,82 @@ import SwiftUI
         let nightDeadline = Date().addingTimeInterval(6)
         while !night.done && Date() < nightDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         guard night.done else { fatalError("plan: the midnight run did not finish") }
+        // Lead 09:0x (Q1's advisory, now a rule): at most one helper read a minute from uncovering (0.6 s here). A window
+        // flickering in and out of view right after a read that answered starts nothing more; one whose read was cancelled
+        // by hiding reads once after the minute, never sooner and never twice, however often it flickers meanwhile.
+        @MainActor final class Flick { var calls = 0; var open: Set<Int> = []; var active = 0; var most = 0; var done = false }
+        let fl = Flick()
+        let quick = PlanRulerStore(read: { _ in fl.calls += 1; return planPane })
+        quick.uncoverGap = 0.6
+        let slow = PlanRulerStore(read: { _ in
+            fl.calls += 1; let n = fl.calls; fl.active += 1; fl.most = max(fl.most, fl.active)
+            defer { fl.active -= 1 }
+            while !fl.open.contains(n) { await withCheckedContinuation { c in DispatchQueue.main.asyncAfter(deadline: .now() + 0.005) { c.resume() } } }
+            return answer(n)
+        })
+        slow.uncoverGap = 0.6
+        Task { @MainActor in
+            func settle(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+            quick.setVisible(true); await settle(0.1)
+            guard fl.calls == 1 else { fatalError("plan: the first uncover did not read (\(fl.calls))") }
+            for _ in 0..<5 { quick.setVisible(false); quick.setVisible(true); await settle(0.02) }
+            await settle(0.9)
+            guard fl.calls == 1 else { fatalError("plan: a flickering window spawned a read inside the minute after one that answered (\(fl.calls))") }
+            quick.setVisible(false); await settle(0.1); quick.setVisible(true); await settle(0.1)
+            guard fl.calls == 2 else { fatalError("plan: an uncover after the minute did not read (\(fl.calls))") }
+            quick.setVisible(false)
+            // The held store: read 3 starts, hiding cancels it, uncovering inside the minute puts one read off until after it.
+            fl.calls = 2
+            slow.setVisible(true); await settle(0.05)
+            guard fl.calls == 3 else { fatalError("plan: the held store did not read on uncover (\(fl.calls))") }
+            slow.setVisible(false); slow.setVisible(true); await settle(0.1)
+            fl.open.insert(3); await settle(0.1) // the cancelled read finishes (and reschedules the wake) meanwhile
+            slow.setVisible(false); slow.setVisible(true); await settle(0.2)
+            guard fl.calls == 3, slow.pane == nil else { fatalError("plan: a flickering window spawned a read inside the minute, or a cancelled read landed (\(fl.calls))") }
+            fl.open.insert(4)
+            for _ in 0..<300 where slow.pane == nil { await settle(0.01) }
+            guard fl.calls == 4, fl.most == 1, slow.pane?.readAt == answer(4).readAt else { fatalError("plan: no single read after the minute for an uncover whose read was cancelled (\(fl.calls))") }
+            await settle(0.8)
+            guard fl.calls == 4 else { fatalError("plan: the put-off read ran twice (\(fl.calls))") }
+            slow.setVisible(false)
+            fl.done = true
+        }
+        let flDeadline = Date().addingTimeInterval(12)
+        while !fl.done && Date() < flDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        guard fl.done else { fatalError("plan: the uncover cap run did not finish") }
+        // The older mark (lead 09:0x, Q1): a page left on screen reads once when a fresh line turns 25 minutes old on the
+        // server, then not again until the new answer's own mark. The first answer's Codex line was read 25 min - 0.3 s ago.
+        @MainActor final class Aging { var calls = 0; var done = false }
+        let ag = Aging()
+        let stamp: @Sendable (Date) -> PlanPane = { at in
+            let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            let iso = f.string(from: at)
+            let lines = planPane.lines.map { l in
+                l.state == "fresh" ? PlanLine(provider: l.provider, name: l.name, state: l.state, usedPct: l.usedPct, gonePct: l.gonePct, windowWords: l.windowWords,
+                                              short: l.short, shortLong: l.shortLong, long: l.long, quiet: l.quiet, readAt: iso, estimate: l.estimate, until: l.until) : l
+            }
+            return PlanPane(protocolVersion: planPane.protocolVersion, now: planPane.now, readAt: iso, closest: planPane.closest, others: planPane.others, lines: lines)
+        }
+        let aging = PlanRulerStore(read: { _ in
+            ag.calls += 1
+            return stamp(ag.calls == 1 ? Date().addingTimeInterval(-PlanRulerPresentation.olderAfter + 0.3) : Date())
+        })
+        Task { @MainActor in
+            func settle(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+            aging.setVisible(true); await settle(0.2)
+            guard ag.calls == 1 else { fatalError("plan: the aging store did not read once (\(ag.calls))") }
+            await settle(1.6)
+            guard ag.calls == 2 else { fatalError("plan: no read at the 25-minute older mark while visible (\(ag.calls))") }
+            await settle(1.5)
+            guard ag.calls == 2 else { fatalError("plan: read again before the new answer's own mark (\(ag.calls))") }
+            aging.setVisible(false)
+            ag.done = true
+        }
+        let agDeadline = Date().addingTimeInterval(8)
+        while !ag.done && Date() < agDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        guard ag.done else { fatalError("plan: the older-mark run did not finish") }
+        print("PASS: plan uncover cap: a flickering window starts no read inside the minute after one that answered; a cancelled one reads once after the minute, never twice")
+        print("PASS: plan older mark: a page left on screen reads once at a fresh line's 25-minute mark, then waits for the new mark")
         print("PASS: plan cancellation: hiding cancels the read in flight and its late success or failure never lands; reappearing while it drains reads once after it, never two at once; a cancelled Refresh frees the page and never publishes")
         print("PASS: plan midnight: a visible page redraws just after midnight with no read")
         print("PASS: plan window gate: one read per hidden-to-visible change, none on a repeat; one read at a pause end while visible, none when hidden")
