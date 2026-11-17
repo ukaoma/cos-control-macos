@@ -17,4 +17,14 @@ enum COSPalette {
     static let danger = Color.red
     static let muted = Color.secondary
     static let raised = Color(nsColor: .controlBackgroundColor)
+    // 0.5.402: words on a gold fill, and the pet's fixed gold, as COSBrand uses them.
+    static let onGold = Color(red: 0.12, green: 0.09, blue: 0.07)
+    static let espressoGold = Color(red: 0.79, green: 0.66, blue: 0.43)
+}
+
+// 0.5.402: the look's name and key, which cosControlTheme's look-keyed identity reads (COSLook lives in Views.swift).
+enum COSLook: String {
+    case amber, espresso
+    static let defaultsKey = "cos.look"
+    static func parse(_ raw: String?) -> COSLook { raw == COSLook.espresso.rawValue ? .espresso : .amber }
 }
