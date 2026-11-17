@@ -103,37 +103,6 @@ import Vision
     static func textFields(in view: NSView) -> [NSTextField] {
         ((view as? NSTextField).flatMap { $0.isEditable ? [$0] : nil } ?? []) + view.subviews.flatMap { textFields(in: $0) }
     }
-    /// Clicks words drawn on the page, as a person would: found by Vision OCR within the left `maxX` fraction (the hub's
-    /// sidebar), then a mouse down and up delivered to the view under them. An off-screen hosting view exposes no accessibility
-    /// tree and a window that is never ordered in drops sendEvent, so this is the click that works here (probe 2026-11-17 09:3x).
-    /// Text read off a drawing, each with its box in the whole drawing's normalized, bottom-origin coordinates. `region` limits
-    /// the read to a band of the drawing: a 3200 pt page is scaled down too far for an 11 pt line to read whole (run 11).
-    struct Read { let text: String; let box: CGRect }
-    static func ocr(_ rep: NSBitmapImageRep, region: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) -> [Read] {
-        guard let image = rep.cgImage else { return [] }
-        let request = VNRecognizeTextRequest(); request.recognitionLevel = .accurate; request.usesLanguageCorrection = false
-        request.regionOfInterest = region
-        try? VNImageRequestHandler(cgImage: image).perform([request])
-        return (request.results ?? []).compactMap { o in
-            guard let text = o.topCandidates(1).first?.string else { return nil }
-            let b = o.boundingBox
-            return Read(text: text, box: CGRect(x: region.minX + b.minX * region.width, y: region.minY + b.minY * region.height,
-                                                width: b.width * region.width, height: b.height * region.height))
-        }
-    }
-    static func click(_ words: String, in host: NSView, maxX: CGFloat = 1) -> Bool {
-        guard let box = ocr(snapshot(host)).first(where: { $0.text.hasPrefix(words) && $0.box.midX <= maxX })?.box,
-              let window = host.window else { return false }
-        let point = NSPoint(x: box.midX * host.bounds.width, y: (host.isFlipped ? 1 - box.midY : box.midY) * host.bounds.height)
-        guard let target = host.hitTest(host.convert(point, to: host.superview)) else { return false }
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            guard let event = NSEvent.mouseEvent(with: type, location: host.convert(point, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return false }
-            if type == .leftMouseDown { target.mouseDown(with: event) } else { target.mouseUp(with: event) }
-            pump(0.1)
-        }
-        return true
-    }
     static func snapshot(_ host: NSView) -> NSBitmapImageRep {
         host.layoutSubtreeIfNeeded(); host.displayIfNeeded()
         let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
@@ -205,13 +174,15 @@ import Vision
             }
             check(textFields(in: host).contains { $0.stringValue == "quilt-unsaved" } && model.domainOptions.map(\.name) == ["quilt", "personal"],
                   "[draft] the edit is typed and not saved: \(textFields(in: host).map(\.stringValue))")
-            check(click(SettingsHubCategory.general.title, in: host, maxX: 0.21), "[draft] the sidebar's General is found on the page and clicked")
-            pump(1.2)
+            // To General through the product's own opener route (model.settingsHubTarget, as an "Open in Settings" link uses):
+            // no synthetic event and no call to a view's event handler (Tests/desktop-safety-check.py, T1 12:03).
+            model.settingsHubTarget = "hub.general.app"; pump(1.2)
+            check(model.settingsHubTarget == nil, "[draft] the opener route was followed (its target is cleared once landed)")
             check(!textFields(in: host).contains { $0.stringValue == "quilt-unsaved" }, "[draft] General is open and the Work fields are gone")
             COSLook.set(.espresso); pump(1.0)
             check(COSLook.chosen == .espresso && COSLook.current == .amber, "[draft] the tap on General saved Espresso; the window still draws Amber")
-            check(click("Work and", in: host, maxX: 0.21), "[draft] the sidebar's Work and agents is found on the page and clicked")
-            pump(1.2)
+            model.settingsHubTarget = "hub.work.domains"; pump(1.2)
+            check(model.settingsHubTarget == nil, "[draft] the opener route back to Work was followed")
             check(textFields(in: host).contains { $0.stringValue == "quilt-unsaved" },
                   "[draft] back on Work after the tap, the unsaved task folder edit is still there: \(textFields(in: host).map(\.stringValue))")
             COSLook.set(.amber); COSLook.applyChosen()
