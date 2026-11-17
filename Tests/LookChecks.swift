@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Vision
 
 /// 0.5.402 the look (COSLook in Sources/Views.swift): Amber by default, Espresso the 0.5.401 palette, kept only in this app's
 /// defaults. Compiled with the whole app by Tests/run-look.sh under a scratch home; never puts a window on screen (the window it
@@ -102,12 +103,25 @@ import SwiftUI
     static func textFields(in view: NSView) -> [NSTextField] {
         ((view as? NSTextField).flatMap { $0.isEditable ? [$0] : nil } ?? []) + view.subviews.flatMap { textFields(in: $0) }
     }
-    /// The accessibility element whose label starts with a prefix (the hub's sidebar labels each category "General, <status>").
-    static func axFind(_ root: Any, _ prefix: String, _ depth: Int = 0) -> NSAccessibilityProtocol? {
-        guard depth < 60, let element = root as? NSAccessibilityProtocol else { return nil }
-        if let label = element.accessibilityLabel(), label.hasPrefix(prefix) { return element }
-        for child in element.accessibilityChildren() ?? [] { if let hit = axFind(child, prefix, depth + 1) { return hit } }
-        return nil
+    /// Clicks words drawn on the page, as a person would: found by Vision OCR within the left `maxX` fraction (the hub's
+    /// sidebar), then a mouse down and up delivered to the view under them. An off-screen hosting view exposes no accessibility
+    /// tree and a window that is never ordered in drops sendEvent, so this is the click that works here (probe 2026-11-17 09:3x).
+    static func click(_ words: String, in host: NSView, maxX: CGFloat = 1) -> Bool {
+        let rep = snapshot(host)
+        guard let image = rep.cgImage else { return false }
+        let request = VNRecognizeTextRequest(); request.recognitionLevel = .accurate; request.usesLanguageCorrection = false
+        try? VNImageRequestHandler(cgImage: image).perform([request])
+        guard let box = (request.results ?? []).first(where: { ($0.topCandidates(1).first?.string ?? "").hasPrefix(words) && $0.boundingBox.midX <= maxX })?.boundingBox,
+              let window = host.window else { return false }
+        let point = NSPoint(x: box.midX * host.bounds.width, y: (host.isFlipped ? 1 - box.midY : box.midY) * host.bounds.height)
+        guard let target = host.hitTest(host.convert(point, to: host.superview)) else { return false }
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: type, location: host.convert(point, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return false }
+            if type == .leftMouseDown { target.mouseDown(with: event) } else { target.mouseUp(with: event) }
+            pump(0.1)
+        }
+        return true
     }
     static func snapshot(_ host: NSView) -> NSBitmapImageRep {
         host.layoutSubtreeIfNeeded(); host.displayIfNeeded()
@@ -149,14 +163,14 @@ import SwiftUI
             }
             check(textFields(in: host).contains { $0.stringValue == "quilt-unsaved" } && model.domainOptions.map(\.name) == ["quilt", "personal"],
                   "[draft] the edit is typed and not saved: \(textFields(in: host).map(\.stringValue))")
-            let general = axFind(host, SettingsHubCategory.general.title + ",")
-            _ = general?.accessibilityPerformPress(); pump(1.2)
-            check(general != nil && !textFields(in: host).contains { $0.stringValue == "quilt-unsaved" }, "[draft] General is open and the Work fields are gone")
+            check(click(SettingsHubCategory.general.title, in: host, maxX: 0.21), "[draft] the sidebar's General is found on the page and clicked")
+            pump(1.2)
+            check(!textFields(in: host).contains { $0.stringValue == "quilt-unsaved" }, "[draft] General is open and the Work fields are gone")
             COSLook.set(.espresso); pump(1.0)
             check(COSLook.chosen == .espresso && COSLook.current == .amber, "[draft] the tap on General saved Espresso; the window still draws Amber")
-            let work = axFind(host, SettingsHubCategory.work.title + ",")
-            _ = work?.accessibilityPerformPress(); pump(1.2)
-            check(work != nil && textFields(in: host).contains { $0.stringValue == "quilt-unsaved" },
+            check(click("Work and", in: host, maxX: 0.21), "[draft] the sidebar's Work and agents is found on the page and clicked")
+            pump(1.2)
+            check(textFields(in: host).contains { $0.stringValue == "quilt-unsaved" },
                   "[draft] back on Work after the tap, the unsaved task folder edit is still there: \(textFields(in: host).map(\.stringValue))")
             COSLook.set(.amber); COSLook.applyChosen()
             window.contentView = nil; window.close()
