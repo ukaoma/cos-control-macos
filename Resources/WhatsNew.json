@@ -1,7 +1,7 @@
 {
   "version": "0.5.402",
   "whatsNew": {
-    "summary": "Amber is the new default look, with Espresso one choice away in Settings. Typing in a long COS chat is faster, Usage stays current with Claude in orange, the rail mark moves while work runs, and live meeting links open in the app. Pairs with server 7.0.54. Plus everything in 0.5.401: Open result on a COS chat card opens the session that replied.",
+    "summary": "Amber is the new default look, with Espresso one choice away in Settings. Typing in a long COS chat is faster, Usage stays current with Claude in orange, the rail mark moves while work runs, and live meeting links open in the app. Pairs with server 7.0.55. Plus everything in 0.5.401: Open result on a COS chat card opens the session that replied.",
     "sections": [
       {
         "title": "0.5.402",
@@ -13,7 +13,7 @@
       "The COS mark at the top of the Activity rail moves while work is running and rests otherwise. Reduce Motion keeps it still.",
       "Claude's rows in Usage are orange, as on COS Control Web.",
       "A link to a live meeting in a COS answer opens that meeting in the app, and says so if it has ended.",
-          "Works with server 7.0.54, and still with server 7.0.53, 7.0.52, 7.0.51 and 7.0.50."
+          "Works with server 7.0.55, and still with server 7.0.54, 7.0.53, 7.0.52, 7.0.51 and 7.0.50."
         ]
       },
       {
