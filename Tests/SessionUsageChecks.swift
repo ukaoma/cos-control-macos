@@ -2310,17 +2310,95 @@ extension Checks {
         let none = try JSONDecoder().decode(PlanPane.self, from: Data(planAnswer.replacingOccurrences(of: "\"closest\":\"codex\"", with: "\"closest\":null").utf8))
         check(P.closest(none) == nil, "plan: no closest tool, no lead ruler")
         let chicago = TimeZone(identifier: "America/Chicago")!
-        check(P.readWords(pane, loading: false, timeZone: chicago) == "Read 10:03 AM.", "plan: the read time in his time zone")
-        check(P.readWords(pane, loading: true, timeZone: chicago) == nil && P.readWords(nil, loading: false, timeZone: chicago) == nil, "plan: no read time while reading or before a read")
+        let sameDay = P.parse("2026-11-14T22:00:00Z")!
+        check(P.readWords(pane, loading: false, timeZone: chicago, now: sameDay) == "Read 10:03 AM.", "plan: the read time in his time zone")
+        check(P.readWords(pane, loading: true, timeZone: chicago, now: sameDay) == nil && P.readWords(nil, loading: false, timeZone: chicago, now: sameDay) == nil, "plan: no read time while reading or before a read")
+        // 0.5.402: a kept reading names its day (the 10:50 PM pane at 6:55 AM read "Read 10:50 PM." as if it were today).
+        let day: (String, String) -> String = { read, now in P.when(P.parse(read)!, now: P.parse(now)!, timeZone: chicago) }
+        check(day("2026-11-14T16:03:55Z", "2026-11-15T12:55:00Z") == "yesterday 10:03 AM", "plan: yesterday")
+        check(day("2026-11-17T04:50:00Z", "2026-11-17T12:55:00Z") == "yesterday 10:50 PM", "plan: 10:50 PM the night before, read at 6:55 AM")
+        check(day("2026-11-14T16:03:55Z", "2026-11-17T12:55:00Z") == "Sat 10:03 AM", "plan: this week names the weekday")
+        check(day("2026-11-14T16:03:55Z", "2026-11-24T12:55:00Z") == "Nov 14, 10:03 AM", "plan: older names the date")
+        check(day("2027-01-01T05:30:00Z", "2027-01-01T06:10:00Z") == "yesterday 11:30 PM", "plan: across the new year")
+        check(day("2026-11-01T03:00:00Z", "2026-11-02T05:00:00Z") == "yesterday 10:00 PM", "plan: across the end of daylight time")
+        check(day("2026-11-17T05:59:00Z", "2026-11-17T06:01:00Z") == "yesterday 11:59 PM", "plan: one minute before midnight is yesterday")
+        check(day("2026-12-20T16:03:55Z", "2027-01-05T12:55:00Z") == "Dec 20, 2026, 10:03 AM", "plan: a reading from another year names the year")
+        // The midnight wake: the next local midnight from the calendar, so a 25- or 23-hour day at a clock change is right.
+        let mid: (String) -> Date = { P.nextMidnight(after: P.parse($0)!, timeZone: chicago) }
+        check(mid("2026-11-17T12:55:00Z") == P.parse("2026-11-18T06:00:00Z"), "plan: the next midnight, in his time zone")
+        check(mid("2026-11-18T06:00:00Z") == P.parse("2026-11-19T06:00:00Z"), "plan: at midnight, the next one (never zero)")
+        check(mid("2026-11-01T05:00:00Z") == P.parse("2026-11-02T06:00:00Z"), "plan: the 25-hour day daylight time ends")
+        check(mid("2027-03-14T06:00:00Z") == P.parse("2027-03-15T05:00:00Z"), "plan: the 23-hour day daylight time starts")
+        check(mid("2026-12-31T23:00:00Z") == P.parse("2027-01-01T06:00:00Z"), "plan: across the new year")
+        // When a pause or limit ended, in the web's spoken order (W1 07cd692d, Q1 09:3x): never "ended at yesterday 11:50 PM".
+        let ended: (String, String) -> String = { end, now in P.endedWhen(P.parse(end)!, now: P.parse(now)!, timeZone: chicago) }
+        check(ended("2026-11-17T08:02:00Z", "2026-11-17T12:55:00Z") == "at 2:02 AM", "plan: a pause that ended today says at the time")
+        check(ended("2026-11-17T05:50:00Z", "2026-11-17T12:55:00Z") == "yesterday at 11:50 PM", "plan: a pause that ended yesterday says yesterday at")
+        check(ended("2026-11-16T05:50:00Z", "2026-11-17T12:55:00Z") == "Sun at 11:50 PM", "plan: a pause that ended this week names the weekday, then at")
+        check(ended("2026-11-03T14:00:00Z", "2026-11-17T12:55:00Z") == "Nov 3 at 8:00 AM", "plan: a pause that ended earlier names the date, then at")
+        check(ended("2025-12-20T16:00:00Z", "2026-01-05T12:55:00Z") == "Dec 20, 2025 at 10:00 AM", "plan: a pause that ended in another year names the year, then at")
+        // until: decoded when the server sends it (7.0.54), absent from older servers.
+        check(pane.lines.allSatisfy { $0.until == nil }, "plan: an older answer has no until")
+        let paused = try JSONDecoder().decode(PlanLine.self, from: Data(#"{"provider":"claude","name":"Claude CLI","state":"paused","usedPct":null,"gonePct":null,"windowWords":"Week not known","short":"Paused until tonight 11:50 PM","shortLong":"Paused until tonight 11:50 PM","long":"Paused until tonight 11:50 PM.","quiet":"Claude CLI paused","readAt":null,"estimate":null,"until":"2026-11-17T05:50:21.000Z"}"#.utf8))
+        check(paused.until == "2026-11-17T05:50:21.000Z", "plan: until decodes")
+        // An ended pause is not current: its words say so, with no number, ruler or estimate; a limit says "Limit over".
+        let morning = P.parse("2026-11-17T12:55:00Z")!, before = P.parse("2026-11-17T05:00:00Z")!, atEnd = P.parse("2026-11-17T05:50:21Z")!
+        let over = P.current(paused, now: morning, timeZone: chicago)
+        check(over.state == "not_read" && over.usedPct == nil && over.gonePct == nil && over.estimate == nil && !over.hasRuler && over.short == "Pause over"
+              && over.long == "The pause ended yesterday at 11:50 PM. Refresh to read it again." && over.quiet == "Claude CLI: pause over", "plan: an ended pause reads Pause over")
+        check(over.windowWords.isEmpty, "plan: an ended pause drops its window words")
+        check(P.current(paused, now: before, timeZone: chicago) == paused, "plan: a pause still running keeps its words")
+        check(P.current(paused, now: atEnd, timeZone: chicago).short == "Pause over", "plan: a pause ends at its until, not after")
+        let limit = try JSONDecoder().decode(PlanLine.self, from: Data(#"{"provider":"codex","name":"Codex","state":"limit","usedPct":100,"gonePct":null,"windowWords":"","short":"Limit reached, back tonight 11:50 PM","shortLong":"Limit reached, back tonight 11:50 PM","long":"Limit reached.","quiet":"Codex at its limit","readAt":null,"estimate":{"text":"t","arithmetic":"a"},"until":"2026-11-17T05:50:21.000Z"}"#.utf8))
+        let lifted = P.current(limit, now: morning, timeZone: chicago)
+        check(lifted.short == "Limit over" && lifted.usedPct == nil && lifted.estimate == nil && lifted.long == "The limit ended yesterday at 11:50 PM. Refresh to read it again.", "plan: an ended limit reads Limit over")
+        // Codex review 08:5x: server 7.0.54's limit row says "At its plan limit until …" in its window words; once ended,
+        // that line must not keep asserting the limit, at the boundary too.
+        let worded = PlanLine(provider: limit.provider, name: limit.name, state: limit.state, usedPct: limit.usedPct, gonePct: limit.gonePct,
+                              windowWords: "At its plan limit until tonight 11:50 PM", short: limit.short, shortLong: limit.shortLong, long: limit.long,
+                              quiet: limit.quiet, readAt: limit.readAt, estimate: limit.estimate, until: limit.until)
+        check(P.current(worded, now: atEnd, timeZone: chicago).windowWords.isEmpty && !P.current(worded, now: atEnd, timeZone: chicago).hasRuler
+              && P.current(worded, now: before, timeZone: chicago).windowWords == "At its plan limit until tonight 11:50 PM",
+              "plan: an ended limit drops its window words at its until; a running one keeps them")
+        let kept = PlanPane(protocolVersion: 1, now: "", readAt: nil, closest: "codex", others: "Claude CLI paused.", lines: [paused, limit])
+        let shown = P.current(kept, now: morning, timeZone: chicago)
+        check(shown.others == "Claude CLI: pause over." && shown.lines.map(\.short) == ["Pause over", "Limit over"] && P.estimates(shown, loading: false).allSatisfy { $0.hasPrefix("No estimate") },
+              "plan: the closed row's words and the estimates follow the ended lines")
+        check(P.current(pane, now: morning, timeZone: chicago) == pane, "plan: a pane with nothing ended is unchanged")
+        check(P.nextEnd(kept, now: before) == P.parse("2026-11-17T05:50:21.000Z") && P.nextEnd(kept, now: morning) == nil && P.nextEnd(pane, now: before) == nil,
+              "plan: one wake at the next end ahead; none for an end already past")
+        // The uncover cap: at most one helper read a minute from uncovering.
+        let t0 = P.parse("2026-11-17T12:00:00Z")!
+        check(P.uncoverGap == 60, "plan: the uncover cap is a minute")
+        check(P.uncoverRead(now: t0, lastSpawn: nil, lastAnswered: nil) == t0, "plan: the first uncover reads now")
+        check(P.uncoverRead(now: t0.addingTimeInterval(60), lastSpawn: t0, lastAnswered: nil) == t0.addingTimeInterval(60)
+              && P.uncoverRead(now: t0.addingTimeInterval(61), lastSpawn: t0, lastAnswered: t0.addingTimeInterval(1)) == t0.addingTimeInterval(61)
+              && P.uncoverRead(now: t0.addingTimeInterval(60), lastSpawn: t0, lastAnswered: t0.addingTimeInterval(1)) == t0.addingTimeInterval(60), "plan: an uncover a minute after the last read reads now")
+        check(P.uncoverRead(now: t0.addingTimeInterval(20), lastSpawn: t0, lastAnswered: t0.addingTimeInterval(2)) == nil, "plan: inside the minute, an answered read keeps the page as is")
+        check(P.uncoverRead(now: t0.addingTimeInterval(20), lastSpawn: t0, lastAnswered: nil) == t0.addingTimeInterval(60)
+              && P.uncoverRead(now: t0.addingTimeInterval(20), lastSpawn: t0, lastAnswered: t0.addingTimeInterval(-5)) == t0.addingTimeInterval(60),
+              "plan: inside the minute, an unanswered read is put off until the minute is up")
+        check(P.uncoverRead(now: t0.addingTimeInterval(-30), lastSpawn: t0, lastAnswered: nil) == t0.addingTimeInterval(-30), "plan: a clock that went back reads now")
         // The estimate is the server's, labelled by the view, with its arithmetic. Hidden while reading.
         check(P.estimates(pane, loading: false) == ["At this week's average pace, Codex reaches its limit about 4:30 PM, before it resets tonight 10:31 PM. Worked out from 96% used in 6 days 11.5 hours of 7 days, about 0.6% an hour."], "plan: the estimate carries its arithmetic")
         check(P.estimates(pane, loading: true) == ["No estimate: reading."], "plan: no estimate while reading")
         check(P.estimates(nil, loading: false) == ["No estimate: no plan is far enough into its week to project."], "plan: no estimate without a reading")
+        check(P.estimates(nil, loading: false, failed: true) == [P.failedEstimateWords] && P.estimates(nil, loading: true, failed: true) == ["No estimate: reading."],
+              "plan: a failed read says the estimate could not be read, not that no week is far enough")
         // While reading: the same three rows (so the same height), every number hidden.
         let reading = P.rows(pane, loading: true)
         check(reading.count == pane.lines.count && reading.allSatisfy { !$0.hasRuler && $0.long == P.readingWords && $0.state == "reading" }, "plan: reading keeps the rows and hides the numbers")
         check(P.rows(pane, loading: false) == pane.lines, "plan: after the read, the server's rows")
         check(P.rows(nil, loading: false).allSatisfy { !$0.hasRuler && $0.long == "Not read." }, "plan: a failed read keeps nothing from before")
+        // 0.5.402: the rows keep the last pane's schema through reading and a failed read; 7.0.54's four before any read.
+        check(P.rows(nil, loading: true).map(\.provider) == ["claude", "claude_desktop", "codex", "cursor"] && P.rows(nil, loading: true).map(\.name) == ["Claude CLI", "Claude Desktop", "Codex", "Cursor"],
+              "plan: before any read, server 7.0.54's four rows")
+        let threeRows = P.schema(pane)!
+        check(P.rows(nil, loading: false, schema: threeRows).map(\.provider) == ["claude", "codex", "cursor"]
+              && P.rows(nil, loading: false, schema: threeRows).allSatisfy { !$0.hasRuler && $0.usedPct == nil && $0.estimate == nil },
+              "plan: a failed read after an older server's answer keeps its three rows, numbers hidden")
+        let fourRows = [("claude", "Claude CLI"), ("claude_desktop", "Claude Desktop"), ("codex", "Codex"), ("cursor", "Cursor")]
+        check(P.rows(nil, loading: false, schema: fourRows).count == 4 && P.rows(nil, loading: true, schema: fourRows).count == 4, "plan: four rows stay four through a failed read and reading")
         check(P.helperArguments(refresh: false) == ["usage-plan"] && P.helperArguments(refresh: true) == ["usage-plan", "--refresh"], "plan: opening asks plainly; Refresh asks for a fresh read")
         check(P.openKey == "usagePlanOpen", "plan: the open choice is remembered under one key")
         check(P.shouldLoad(offscreen: false, loading: false) && !P.shouldLoad(offscreen: false, loading: true) && !P.shouldLoad(offscreen: true, loading: false), "plan: one read at a time, none offscreen")
