@@ -1,4 +1,4 @@
-## 0.5.402 (build 456): Amber look by default; faster typing in a long COS chat; Usage stays current with Claude in orange; the rail mark moves while work runs; live meeting links open in the app
+## 0.5.402 (build 456): Amber look by default; faster typing in a long COS chat; Usage stays current; the rail mark moves while work runs; live meeting links open in the app
 
 Matched with server 7.0.55 (installed first). Roll back as a pair.
 
@@ -14,7 +14,6 @@ Matched with server 7.0.55 (installed first). Roll back as a pair.
 - A kept reading never passes for a current one: "Read" names the day ("Read yesterday 10:50 PM."), and a pause or limit that has ended reads "Pause over" or "Limit over", with no number, ruler or estimate. A failed read says the estimate could not be read.
 - The open Usage pane keeps its exact height while it reads and after a failed read: four rows with server 7.0.54 (Claude CLI, Claude Desktop, Codex, Cursor), three with older servers.
 - The Claude CLI row still shows only what the server can read for it. This change does not bring back a reading the server refused.
-- **Claude in orange in Usage (Codex, adopted by U1):** the Claude CLI and Claude Desktop rows draw their chips and bars in Claude's orange in both looks (#b45f26 in light, at least 4.5:1 on the card; #e2925c in dark), the same values as COS Control Web 7.0.55. An older reading fades to 55 percent. A row at its limit keeps the native danger fill; other providers, the chart and the calendar are unchanged.
 - **Live meeting links open in the app (lane T1):** a link to a live meeting in a COS answer opens that meeting in Meetings, with "Opened from your COS chat." as the way back, and never opens a browser. Only COS's own answers carry these links; Reply ready cards, drops and session excerpts never do. Web links open in the browser as before.
 - Before opening, COS checks the meeting is still live. If live meetings are off in Settings, the meeting has ended or the check fails, it says so under the box and opens nothing. A tap whose answer comes back after you have moved on, or after a newer tap, opens nothing. A link COS cannot read opens nothing and says so. Text between tilde fences stays code.
 - **The rail mark moves while work runs (lane T1, from the web's 7.0.54 artwork):** the COS mark at the top of the Activity rail plays the molecule animation while COS's current read of your sessions shows one working, and holds a still frame while one waits. Otherwise, including when sessions could not be read, it rests.
