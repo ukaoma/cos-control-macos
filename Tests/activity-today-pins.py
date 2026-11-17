@@ -448,7 +448,8 @@ need("if hub != nil {" in classic_look and "COSLookHelperLine(chosenRaw: cosLook
      and 'COSDropdown("Look", selection: Binding(get: { COSLook.parse(cosLookRaw) }, set: { COSLook.set($0) }),' in classic_look,
      "[settings] classic Settings in Activity has the same Look row: saved at the tap, the same line, drawn when he leaves Settings")
 look_line = views[views.index("struct COSLookHelperLine: View {"):views.index("enum COSLook: String, CaseIterable, Sendable {")]
-need("ForEach(COSLook.helperLines, id: \\.self) { Text($0).hidden() }" in look_line and ".fixedSize(horizontal: false, vertical: true)" in look_line,
+need("ForEach(COSLook.helperLines, id: \\.self) { Text($0).hidden() }" in look_line and ".fixedSize(horizontal: false, vertical: true)" in look_line
+     and ".lineLimit(nil)" in look_line,
      "[row height] the Look line is always drawn at its tallest wording's height, so the tap moves nothing below it")
 app_init = (root / "Sources/COSControlApp.swift").read_text()
 app_init = app_init[app_init.index("    init() {"):app_init.index("let model = ControllerModel()")]

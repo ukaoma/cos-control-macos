@@ -22,6 +22,8 @@ struct COSLookHelperLine: View {
         }
         .font(COSType.body(11)).foregroundStyle(COSPalette.subtle)
         .multilineTextAlignment(trailing ? .trailing : .leading)
+        // The hub row sets a one-line limit; this line wraps instead of cutting off (run 10's render, 2026-11-17).
+        .lineLimit(nil)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(line)

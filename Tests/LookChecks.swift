@@ -106,12 +106,14 @@ import Vision
     /// Clicks words drawn on the page, as a person would: found by Vision OCR within the left `maxX` fraction (the hub's
     /// sidebar), then a mouse down and up delivered to the view under them. An off-screen hosting view exposes no accessibility
     /// tree and a window that is never ordered in drops sendEvent, so this is the click that works here (probe 2026-11-17 09:3x).
-    static func click(_ words: String, in host: NSView, maxX: CGFloat = 1) -> Bool {
-        let rep = snapshot(host)
-        guard let image = rep.cgImage else { return false }
+    static func ocr(_ rep: NSBitmapImageRep) -> [VNRecognizedTextObservation] {
+        guard let image = rep.cgImage else { return [] }
         let request = VNRecognizeTextRequest(); request.recognitionLevel = .accurate; request.usesLanguageCorrection = false
         try? VNImageRequestHandler(cgImage: image).perform([request])
-        guard let box = (request.results ?? []).first(where: { ($0.topCandidates(1).first?.string ?? "").hasPrefix(words) && $0.boundingBox.midX <= maxX })?.boundingBox,
+        return request.results ?? []
+    }
+    static func click(_ words: String, in host: NSView, maxX: CGFloat = 1) -> Bool {
+        guard let box = ocr(snapshot(host)).first(where: { ($0.topCandidates(1).first?.string ?? "").hasPrefix(words) && $0.boundingBox.midX <= maxX })?.boundingBox,
               let window = host.window else { return false }
         let point = NSPoint(x: box.midX * host.bounds.width, y: (host.isFlipped ? 1 - box.midY : box.midY) * host.bounds.height)
         guard let target = host.hitTest(host.convert(point, to: host.superview)) else { return false }
@@ -129,12 +131,19 @@ import Vision
         host.cacheDisplay(in: host.bounds, to: rep)
         return rep
     }
-    /// The pixel rows that differ between two drawings of the same view, top first, in points from the top.
-    static func changedRows(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep, height: CGFloat) -> [Double] {
+    /// The pixel rows that differ between two drawings of the same view, top first, in points from the top. `skip` is a band of
+    /// columns, in points from the left, left out of the comparison: the page's overlay scroller, which AppKit shows after a
+    /// scroll and fades over the next second (run 10's PNGs, 2026-11-17), whatever the page does.
+    static func changedRows(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep, height: CGFloat, skip: ClosedRange<CGFloat>? = nil) -> [Double] {
         guard a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh, a.bytesPerRow == b.bytesPerRow,
               let pa = a.bitmapData, let pb = b.bitmapData else { return [-1] }
-        let scale = Double(a.pixelsHigh) / Double(height), width = a.pixelsWide * a.bitsPerPixel / 8
-        return (0..<a.pixelsHigh).filter { memcmp(pa + $0 * a.bytesPerRow, pb + $0 * b.bytesPerRow, width) != 0 }.map { Double($0) / scale }
+        let scale = Double(a.pixelsHigh) / Double(height), bytes = a.bitsPerPixel / 8, width = a.pixelsWide * bytes
+        let x0 = skip.map { min(width, max(0, Int(Double($0.lowerBound) * scale) * bytes)) } ?? width
+        let x1 = skip.map { min(width, max(0, Int((Double($0.upperBound) * scale).rounded(.up)) * bytes)) } ?? width
+        return (0..<a.pixelsHigh).filter { y in
+            let ra = pa + y * a.bytesPerRow, rb = pb + y * b.bytesPerRow
+            return memcmp(ra, rb, x0) != 0 || (x1 < width && memcmp(ra + x1, rb + x1, width - x1) != 0)
+        }.map { Double($0) / scale }
     }
 
     /// The tap on the real Settings pages: a task folder typed and not saved survives a trip through General and a look tap; the
@@ -183,19 +192,21 @@ import Vision
                 defaults.set(classic, forKey: SettingsHub.classicKey)
                 let height: CGFloat = classic ? 3200 : 640
                 let (window, host) = page(ControlPanel.hubFixture(model: offlineModel(), category: .general), width: width, height: height)
+                // Scrolled so the Look row sits mid-window with rows below it in view: a page that shifted would show there.
                 let scroll = classic ? nil : pageScroll(host)
-                if let scroll { scroll.contentView.scroll(to: NSPoint(x: 0, y: 40)); scroll.reflectScrolledClipView(scroll.contentView); pump(0.4) }
+                if let scroll { scroll.contentView.scroll(to: NSPoint(x: 0, y: 300)); scroll.reflectScrolledClipView(scroll.contentView); pump(0.4) }
+                let scroller = pageScroll(host).map { $0.convert($0.bounds, to: host) }.map { ($0.maxX - 20)...$0.maxX }
                 let offset = scroll?.contentView.bounds.origin.y
                 let before = snapshot(host)
                 // Control: with no tap, the page is still for a second (else the band below measures something else).
                 pump(1.0)
-                let quiet = changedRows(before, snapshot(host), height: height)
+                let quiet = changedRows(before, snapshot(host), height: height, skip: scroller)
                 COSLook.set(.espresso); pump(1.0)
                 let after = snapshot(host)
                 let offsetAfter = pageScroll(host)?.contentView.bounds.origin.y
-                let rows = changedRows(before, after, height: height)
+                let rows = changedRows(before, after, height: height, skip: scroller)
                 let band = (rows.last ?? 0) - (rows.first ?? 0)
-                if quiet.count > 0 || band > 64, let dir = ProcessInfo.processInfo.environment["LOOK_SHOTS"] {
+                if let dir = ProcessInfo.processInfo.environment["LOOK_SHOTS"] {
                     try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
                     try? before.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(route)-\(size)-before.png"))
                     try? after.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(route)-\(size)-after.png"))
@@ -203,13 +214,15 @@ import Vision
                 print("look diagnostic [row \(route) \(size)]: still \(quiet.isEmpty ? "yes" : "no, rows \(quiet.first ?? -1) to \(quiet.last ?? -1)"); offset \(offset ?? -1) then \(offsetAfter ?? -1); changed \(rows.first ?? -1) to \(rows.last ?? -1)")
                 check(quiet.isEmpty, "[row \(route) \(size)] the page is still for a second with no tap: rows \(quiet.first ?? -1) to \(quiet.last ?? -1) changed")
                 if !classic {
-                    check(scroll != nil && offset == 40 && offsetAfter == offset,
+                    check(scroll != nil && offset == 300 && offsetAfter == offset,
                           "[row \(route) \(size)] the page keeps its scroll offset after the tap: \(offset ?? -1) then \(offsetAfter ?? -1)")
                 }
-                check(!rows.isEmpty && band <= 64,
+                let read = ocr(after).compactMap { $0.topCandidates(1).first?.string }
+                check(read.contains { $0.hasSuffix("Settings.") }, "[row \(route) \(size)] the line under Look reads whole, to 'leave Settings.', never cut off: \(read.filter { $0.contains("applies") || $0.contains("Settings") })")
+                check(!rows.isEmpty && band <= 72,
                       "[row \(route) \(size)] the tap redraws only the Look row (its pick and its line): changed rows \(rows.first ?? -1) to \(rows.last ?? -1) pt, \(band) pt tall")
                 COSLook.set(.amber); pump(1.0)
-                check(changedRows(before, snapshot(host), height: height).isEmpty, "[row \(route) \(size)] choosing Amber again draws the page exactly as before")
+                check(changedRows(before, snapshot(host), height: height, skip: scroller).isEmpty, "[row \(route) \(size)] choosing Amber again draws the page exactly as before")
                 window.contentView = nil; window.close()
             }
         }
