@@ -14,8 +14,8 @@ enum COSMarkdownInline {
     /// what it cannot parse renders verbatim, never dropped.
     /// `italicSize`: the DM Sans body size the run sits in. DM Sans ships no italic face, so
     /// an `*emphasis*` run would draw upright; it takes the system italic at the same size.
-    static func attributed(_ text: String, italicSize: CGFloat? = nil) -> AttributedString {
-        var string = COSMarkdownParser.inline(text)
+    static func attributed(_ text: String, italicSize: CGFloat? = nil, routing: COSMarkdownRouting? = nil) -> AttributedString {
+        var string = COSMarkdownParser.inline(text, routes: routing != nil, selfAPI: routing?.selfAPI)
         for run in string.runs {
             guard let intent = run.inlinePresentationIntent else { continue }
             if let italicSize, intent.contains(.emphasized), !intent.contains(.code) {
@@ -68,13 +68,22 @@ enum COSMarkdownInlineCache {
     private static var plains = COSMarkdownLRU<String>(capacity: capacity)
     private(set) static var parseCount = 0
 
-    static func attributed(_ text: String, italicSize: CGFloat? = nil) -> AttributedString {
-        let key = "\(italicSize ?? 0)|" + text
+    static func attributed(_ text: String, italicSize: CGFloat? = nil, routing: COSMarkdownRouting? = nil) -> AttributedString {
+        let key = Self.key(text, italicSize: italicSize, routing: routing)
         if let hit = runs.value(for: key) { return hit }
         parseCount += 1
-        let built = COSMarkdownInline.attributed(text, italicSize: italicSize)
+        let built = COSMarkdownInline.attributed(text, italicSize: italicSize, routing: routing)
         runs.insert(built, for: key)
         return built
+    }
+
+    /// 0.5.403: the cache key carries the routing, so a route link parsed in the COS chat never comes back as a link in a
+    /// pane that did not opt in, nor the reverse. Unrouted keys keep their 0.5.232 form, the size then `|`; a routed key puts
+    /// `r`, the self address's UTF-8 length and `:` before the address, so no text or address can make two keys meet.
+    static func key(_ text: String, italicSize: CGFloat?, routing: COSMarkdownRouting?) -> String {
+        guard let routing else { return "\(italicSize ?? 0)|" + text }
+        let api = routing.selfAPI ?? ""
+        return "\(italicSize ?? 0)r\(api.utf8.count):\(api)|" + text
     }
 
     /// A list row's one-line preview of a Markdown answer.
@@ -90,6 +99,13 @@ private struct COSMarkdownCitationKey: EnvironmentKey { static let defaultValue:
 
 private struct COSMarkdownHighlightKey: EnvironmentKey { static let defaultValue = "" }
 
+/// 0.5.403 (Miles 2026-11-17 08:29, "a link to the live call"): set by the COS chat's two answer sites only (DropItThread).
+/// There a `cos-route:` link stays a link to a place in this app (COSMarkdownParser.inline `routes: true`); `selfAPI`, this
+/// Mac's server address, lets an older server's raw self-URL for a route count as that route. Nil everywhere else.
+struct COSMarkdownRouting: Equatable, Sendable { var selfAPI: String? }
+
+private struct COSMarkdownRoutingKey: EnvironmentKey { static let defaultValue: COSMarkdownRouting? = nil }
+
 extension EnvironmentValues {
     /// Enabled only by the owning Meeting Ask exchange; other panes retain web-only links.
     var cosMarkdownCitationIDs: Set<String> {
@@ -101,6 +117,11 @@ extension EnvironmentValues {
         get { self[COSMarkdownHighlightKey.self] }
         set { self[COSMarkdownHighlightKey.self] = newValue }
     }
+    /// The COS chat's answers only (see COSMarkdownRouting); every other pane keeps web-only links.
+    var cosMarkdownRouting: COSMarkdownRouting? {
+        get { self[COSMarkdownRoutingKey.self] }
+        set { self[COSMarkdownRoutingKey.self] = newValue }
+    }
 }
 
 /// One run of inline Markdown as a Text: cached runs, plus the search mark when one is set.
@@ -111,12 +132,13 @@ struct COSMarkdownText: View {
     var bodySize: CGFloat? = nil
     @Environment(\.cosMarkdownCitationIDs) private var citationIDs
     @Environment(\.cosMarkdownHighlight) private var highlight
+    @Environment(\.cosMarkdownRouting) private var routing
     @Environment(\.colorScheme) private var colorScheme
 
     init(_ text: String, bodySize: CGFloat? = nil) { self.text = text; self.bodySize = bodySize }
 
     var body: some View {
-        let runs = citationIDs.isEmpty ? COSMarkdownInlineCache.attributed(text, italicSize: bodySize) : MeetingAskCitationText.attributed(text, ids: citationIDs)
+        let runs = citationIDs.isEmpty ? COSMarkdownInlineCache.attributed(text, italicSize: bodySize, routing: routing) : MeetingAskCitationText.attributed(text, ids: citationIDs)
         Text(highlight.isEmpty ? runs : COSMarkdownInline.highlighting(runs, query: highlight, dark: colorScheme == .dark))
     }
 }

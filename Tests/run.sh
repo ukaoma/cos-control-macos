@@ -1660,6 +1660,9 @@ PY
 "$ROOT/Tests/run-today-summary-subagents.sh"
 "$ROOT/Tests/run-held-groups-read-queue.sh"
 /usr/bin/python3 "$ROOT/Tests/activity-today-pins.py" "$ROOT"
+# 0.5.403 (Miles 2026-11-17, "a link to the live call"): only COS's answers route cos-route links, the cache keeps them apart,
+# a route never reaches the system opener, and the window reads the live list once before it opens Meetings.
+/usr/bin/python3 "$ROOT/Tests/live-link-pins.py" "$ROOT"
 # 0.5.387 lane D4: duplicate ids never trap, the usage summary reads its covering index, a failed index build never breaks
 # Usage, and the view pins (Tests/run-stability-d4.sh). Then the Work handoff store's own tests (Tests/run-work-handoff.sh,
 # WorkHandoffTests incl. "an unchanged poll must not rewrite the handoff journal"), which no runner here admitted before.

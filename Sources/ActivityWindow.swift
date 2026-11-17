@@ -11681,7 +11681,28 @@ extension ActivityWindow {
                 return MessageReply.effortChoices(provider: provider, efforts: handoffStore.efforts)
             },
             loadAskModels: { [handoffStore] in if handoffStore.models.isEmpty { await handoffStore.refresh() } },
-            cardTitle: { item in DropIt.cardTitle(item) { provider, id in dropItSessionName(provider: provider, id: id) } })
+            cardTitle: { item in DropIt.cardTitle(item) { provider, id in dropItSessionName(provider: provider, id: id) } },
+            openRoute: { route in await dropItOpenRoute(route) },
+            selfAPI: { model.status.apiURL })
+    }
+
+    /// 0.5.403 (Miles 2026-11-17 08:29, "a link to the live call"): a route link tapped in a COS answer (DropItThread's openURL;
+    /// it never reaches the system opener). Live view off in Settings: say so, open nothing. Otherwise ONE fresh read of the
+    /// live list, because the chat does not keep it fresh (it polls only while a Meetings view is on screen), so the list on
+    /// hand cannot decide "not live". Live: Meetings on that meeting (todayOpen switches section first, then opens) with the
+    /// "Opened from your COS chat." way back, and no line. Not live or not found, or the read failed: the line says which.
+    func dropItOpenRoute(_ route: ControlRoute) async -> String? {
+        switch route {
+        case .liveMeeting(let id):
+            guard model.liveTranscriptEnabled else { return DropIt.routeLiveOffLine }
+            await model.pollLiveTranscriptOnce()
+            guard model.liveTranscriptEnabled else { return DropIt.routeLiveOffLine }
+            guard model.liveTranscriptReason == nil else { return DropIt.routeUncheckedLine }
+            guard model.liveTranscriptRows.contains(where: { $0.sessionId == id && $0.phase == .live }) else { return DropIt.routeNotLiveLine }
+            todayOpen(.liveView(id))
+            dropItCameBack = DropIt.cameBack
+            return nil
+        }
     }
 
     /// An open action on a chat item: Work with the card selected, the session, Threads, Memories To review, or Messages. Each

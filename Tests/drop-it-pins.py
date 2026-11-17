@@ -273,7 +273,8 @@ need(all(t in paint_src for t in ("[focus] one message box across keys, polls, a
 
 # 0.5.401 (typing lag): the thread is its own view whose inputs compare equal across the window's 30-second rebuild.
 thread_view = views_src[views_src.index("struct DropItThread: View {"):views_src.index("// MARK: The composer: Ask and Drop")]
-fields = thread_view[:thread_view.index("    var body: some View { thread }")]
+# 0.5.403: the body also sets the thread's own open action (live-link-pins.py), so the fields end at "var body", not its old one line.
+fields = thread_view[:thread_view.index("    var body: some View {")]
 need("DropItThread(store: store, now: now, titles: cardTitles, actions: threadActions.refreshed(onOpen: onOpen, hooks: hooks),\n"
      "                         jumpRequest: $jumpRequest)" in pane_src
      and "@State private var threadActions = DropItThreadActions()" in pane_src and "private var thread: some View" not in pane_src
