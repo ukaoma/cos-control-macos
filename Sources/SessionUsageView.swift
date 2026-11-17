@@ -2045,6 +2045,15 @@ private struct CosCostBar: View {
 // Read when the Usage view appears and on the page's Refresh; the server decides whether the reading is old enough to
 // read again (10 minutes on open, 2 on Refresh) and holds a failing reader 10 minutes. Never on a timer.
 
+/// Marked synchronously when a plan read is cancelled (from any thread, so not main-actor bound), so a reader that ignores
+/// cancellation cannot publish afterwards.
+final class PlanReadCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    func cancel() { lock.lock(); cancelled = true; lock.unlock() }
+    var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
+}
+
 @MainActor
 final class PlanRulerStore: ObservableObject {
     static let shared = PlanRulerStore()
@@ -2056,60 +2065,127 @@ final class PlanRulerStore: ObservableObject {
     }
     /// Offscreen renders set a pane and must not start the helper or write the choice.
     var offscreen = false
-    /// 0.5.402: the last pane's row ids and names, kept through a failed read so its rows (and height) stay the same.
-    var schema: [(String, String)]?
+    /// 0.5.402: the last pane read, kept through a failed read for its rows' geometry only: drawn hidden and silent to
+    /// VoiceOver under the reading or failed words, never shown as current (Codex review 08:5x).
+    var lastPane: PlanPane?
+    /// The rows' ids and names from the last pane, for the placeholder rows.
+    var schema: [(String, String)]? { PlanRulerPresentation.schema(lastPane) }
+    /// The time the page draws with. Set at each read and each wake, so a day label turns at midnight with no read.
+    @Published private(set) var now = Date()
+    /// The clock, for the render harness.
+    var clock: @MainActor () -> Date = { Date() } { didSet { now = clock() } }
     /// Whether the Usage page's window is on screen (TodayWindowWatcher). Reads happen on a hidden-to-visible change only.
     private(set) var visible = false
-    /// One wake at the next pause or limit end while visible; never a repeating timer.
-    private var wake: Task<Void, Never>?
-    /// The clock, for the render harness.
-    var clock: @MainActor () -> Date = { Date() }
     typealias Reader = @MainActor @Sendable (_ refresh: Bool) async throws -> PlanPane
     private let read: Reader
-    /// The app reads through the helper; the render harness passes its own reader to run load() itself.
+    /// The app reads through the helper; the render harness passes its own reader to run the store itself.
     init(read: Reader? = nil) { self.read = read ?? { try await PlanRulerStore.helperRead(refresh: $0) } }
     static func helperRead(refresh: Bool) async throws -> PlanPane {
         let result = try await HelperClient().run(PlanRulerPresentation.helperArguments(refresh: refresh), timeout: 50, quality: .utility)
         guard result.ok else { throw HelperClientError.commandFailed(result.message) }
         return try JSONDecoder().decode(PlanPane.self, from: JSONEncoder().encode(result.details))
     }
+
+    /// One read at a time. `generation` names the read that may still publish; hiding or a caller's cancel moves it on,
+    /// so an older answer finishing late is dropped. A cancelled read drains before its one successor starts.
+    private var readTask: Task<Void, Never>?
+    private var readCancellation: PlanReadCancellation?
+    private var flight: Int?
+    private var flightRefresh = false
+    private var generation = 0
+    private var pendingRefresh: Bool?
+    /// One wake while visible: at the next pause or limit end (then one read), or at midnight (a redraw, no read).
+    private var wake: Task<Void, Never>?
+
     /// A change of the Usage page's visibility. Hidden to visible reads once (the server decides whether its reading is old
-    /// enough to read again); a repeated "visible" does nothing; hidden cancels the wake.
-    func setVisible(_ now: Bool) {
-        guard !offscreen else { return }
-        let was = visible
-        visible = now
-        guard now else { wake?.cancel(); wake = nil; return }
-        if !was { Task { await self.load(refresh: false) } }
+    /// enough to read again); a repeated "visible" does nothing; hidden cancels the read in flight and the wake.
+    func setVisible(_ value: Bool) {
+        guard !offscreen, visible != value else { return }
+        visible = value; now = clock()
+        if value { _ = requestRead(refresh: false) } else { pendingRefresh = nil; invalidateRead(); wake?.cancel(); wake = nil }
     }
+    /// The page's Refresh and the harness: one read at a time; a trigger while one is in flight is answered by it.
     func load(refresh: Bool) async {
-        guard PlanRulerPresentation.shouldLoad(offscreen: offscreen, loading: loading) else { return }
-        loading = true
-        defer { loading = false; scheduleWake() }
-        do {
-            let next = try await read(refresh)
-            pane = next
-            schema = PlanRulerPresentation.schema(next)
-            failed = false
-        } catch is CancellationError {
-            return
-        } catch {
-            // No numbers on a failed read: the page says so and keeps nothing from before but its rows.
-            pane = nil
-            failed = true
+        guard !offscreen, !Task.isCancelled, let started = requestRead(refresh: refresh) else { return }
+        let (id, task, cancellation) = started
+        await withTaskCancellationHandler { await task.value } onCancel: {
+            cancellation.cancel(); task.cancel()
+            Task { @MainActor [weak self] in self?.cancelRead(id) }
         }
     }
-    /// While visible, one wake just after the earliest pause or limit end ahead, then one ordinary read. A past end never
-    /// schedules anything, so an old answer cannot make it read in a loop.
+    private func invalidateRead() {
+        generation += 1
+        readCancellation?.cancel(); readTask?.cancel()
+        loading = false
+    }
+    private func cancelRead(_ id: Int) {
+        guard generation == id, flight == id else { return }
+        invalidateRead()
+    }
+    private func requestRead(refresh: Bool) -> (Int, Task<Void, Never>, PlanReadCancellation)? {
+        guard !offscreen else { return nil }
+        if readTask != nil {
+            // A cancelled read still draining: one successor after it, never two readers at once. A live read answers this,
+            // unless this is Refresh and the live read is an ordinary one: then Refresh follows it, once.
+            if flight != generation || readCancellation?.isCancelled == true || (refresh && !flightRefresh) {
+                pendingRefresh = (pendingRefresh ?? false) || refresh
+                loading = true
+            }
+            return nil
+        }
+        guard PlanRulerPresentation.shouldLoad(offscreen: offscreen, loading: loading) else { return nil }
+        pendingRefresh = nil
+        generation += 1
+        let id = generation, cancellation = PlanReadCancellation(), reader = read
+        flight = id; flightRefresh = refresh; readCancellation = cancellation; loading = true; now = clock()
+        wake?.cancel(); wake = nil
+        let task = Task { [weak self] in
+            let result: Result<PlanPane, Error>
+            do { result = .success(try await reader(refresh)) } catch { result = .failure(error) }
+            self?.finishRead(id, cancellation: cancellation, result: result)
+        }
+        readTask = task
+        return (id, task, cancellation)
+    }
+    private func finishRead(_ id: Int, cancellation: PlanReadCancellation, result: Result<PlanPane, Error>) {
+        guard flight == id else { return }
+        if !cancellation.isCancelled, generation == id {
+            switch result {
+            case .success(let answer):
+                pane = answer; lastPane = answer; failed = false
+            case .failure(let error) where error is CancellationError:
+                break
+            case .failure:
+                // No numbers on a failed read: the page says so and keeps nothing from before but its rows.
+                lastPane = pane ?? lastPane
+                pane = nil; failed = true
+            }
+        }
+        readTask = nil; readCancellation = nil; flight = nil; flightRefresh = false; loading = false; now = clock()
+        if let refresh = pendingRefresh, !offscreen {
+            pendingRefresh = nil
+            _ = requestRead(refresh: refresh)
+        } else {
+            scheduleWake()
+        }
+    }
+    /// While visible, one wake: just after the earliest pause or limit end ahead (then one ordinary read), or else just
+    /// after midnight (only a redraw, so "Read 10:50 PM." becomes "Read yesterday 10:50 PM."; no read, no helper). A past
+    /// end never schedules anything, so an old answer cannot make it read in a loop.
     private func scheduleWake() {
         wake?.cancel(); wake = nil
-        guard visible, !offscreen, let end = PlanRulerPresentation.nextEnd(pane, now: clock()) else { return }
-        let delay = max(0, end.timeIntervalSince(clock())) + 1
+        guard visible, !offscreen else { return }
+        let at = clock()
+        let midnight = PlanRulerPresentation.nextMidnight(after: at)
+        let end = PlanRulerPresentation.nextEnd(pane, now: at).flatMap { $0 <= midnight ? $0 : nil }
+        let delay = max(0, (end ?? midnight).timeIntervalSince(at)) + 1
+        let id = generation
         wake = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-            guard !Task.isCancelled, let self, self.visible else { return }
-            self.wake = nil // handed over before the read, so the read's own scheduleWake cannot cancel this task
-            await self.load(refresh: false)
+            guard !Task.isCancelled, let self, self.visible, self.generation == id else { return }
+            self.wake = nil // handed over before the read, so the read cannot cancel this task
+            self.now = self.clock()
+            if end != nil { _ = self.requestRead(refresh: false) } else { self.scheduleWake() }
         }
     }
 }
@@ -2124,7 +2200,7 @@ struct PlanRulerView: View {
         } label: {
             summary
         }
-        .disclosureGroupStyle(PlanDisclosureStyle(refresh: { Task { await plan.load(refresh: true) } }, readWords: PlanRulerPresentation.readWords(plan.pane, loading: plan.loading, now: plan.clock()), loading: plan.loading))
+        .disclosureGroupStyle(PlanDisclosureStyle(refresh: { Task { await plan.load(refresh: true) } }, readWords: PlanRulerPresentation.readWords(plan.pane, loading: plan.loading, now: plan.now), loading: plan.loading))
         .background(COSPalette.card, in: RoundedRectangle(cornerRadius: 9))
         .overlay(RoundedRectangle(cornerRadius: 9).stroke(COSPalette.line, lineWidth: 1))
     }
@@ -2154,7 +2230,7 @@ struct PlanRulerView: View {
         if plan.loading {
             Text(PlanRulerPresentation.readingWords).font(COSType.body(12.5)).foregroundStyle(COSPalette.subtle)
         } else if let read = plan.pane {
-            let pane = PlanRulerPresentation.current(read, now: plan.clock())
+            let pane = PlanRulerPresentation.current(read, now: plan.now)
             HStack(spacing: 12) {
                 if let top = PlanRulerPresentation.closest(pane) {
                     HStack(spacing: 8) {
@@ -2174,41 +2250,65 @@ struct PlanRulerView: View {
         }
     }
 
+    /// While reading or after a failed read, each row and the estimate block keep the last pane's geometry: that pane is
+    /// laid out hidden, silent to VoiceOver and not hit-testable, and the neutral reading or failed words sit over it, so the
+    /// open pane does not change height (0.5.402, Codex review 08:5x). No value from it is ever shown.
     private var rows: some View {
-        let shown = plan.pane.map { PlanRulerPresentation.current($0, now: plan.clock()) }
+        let shown = plan.pane.map { PlanRulerPresentation.current($0, now: plan.now) }
+        let concealed = plan.loading || shown == nil
+        let layout = concealed ? plan.lastPane.map { PlanRulerPresentation.current($0, now: plan.now) } : nil
         let lines = PlanRulerPresentation.rows(shown, loading: plan.loading, schema: plan.schema)
+        let texts = PlanRulerPresentation.estimates(shown, loading: plan.loading, failed: plan.failed)
         return VStack(alignment: .leading, spacing: 0) {
             Divider()
             ForEach(lines) { line in
-                HStack(alignment: .center, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        who(line)
-                        if !line.windowWords.isEmpty { Text(line.windowWords).font(COSType.body(11)).foregroundStyle(COSPalette.subtle).lineLimit(2) }
-                    }.frame(width: narrow ? 120 : 170, alignment: .leading)
-                    if line.hasRuler {
-                        PlanRulerBar(line: line, color: Self.color(line.provider), long: true)
-                        Text(line.long).font(COSType.body(12.5)).foregroundStyle(wordsColor(line)).multilineTextAlignment(.trailing)
-                            .frame(width: narrow ? 170 : 240, alignment: .trailing)
-                    } else {
-                        Text(line.long).font(COSType.body(12.5)).foregroundStyle(wordsColor(line)).frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                if let shape = layout?.lines.first(where: { $0.provider == line.provider }) {
+                    planRow(shape).hidden().accessibilityHidden(true).allowsHitTesting(false)
+                        .overlay(alignment: .leading) { planRow(line) }
+                } else {
+                    planRow(line)
                 }
-                .frame(minHeight: 56)
                 Divider()
             }
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(PlanRulerPresentation.estimates(shown, loading: plan.loading), id: \.self) { text in
-                    if text.hasPrefix("No estimate") {
-                        Text(text).font(COSType.body(12)).foregroundStyle(COSPalette.subtle)
-                    } else {
-                        (Text("Estimate: ").fontWeight(.semibold).foregroundColor(.primary) + Text(text).foregroundColor(COSPalette.subtle)).font(COSType.body(12))
-                    }
+            Group {
+                if let layout {
+                    estimateBlock(PlanRulerPresentation.estimates(layout, loading: false)).hidden().accessibilityHidden(true).allowsHitTesting(false)
+                        .overlay(alignment: .topLeading) { estimateBlock(texts) }
+                } else {
+                    estimateBlock(texts)
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 40, alignment: .topLeading)
             .padding(.top, 8)
         }
         .padding(.horizontal, 14).padding(.bottom, 10)
+    }
+    private func planRow(_ line: PlanLine) -> some View {
+        HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: 1) {
+                who(line)
+                if !line.windowWords.isEmpty { Text(line.windowWords).font(COSType.body(11)).foregroundStyle(COSPalette.subtle).lineLimit(2) }
+            }.frame(width: narrow ? 120 : 170, alignment: .leading)
+            if line.hasRuler {
+                PlanRulerBar(line: line, color: Self.color(line.provider), long: true)
+                Text(line.long).font(COSType.body(12.5)).foregroundStyle(wordsColor(line)).multilineTextAlignment(.trailing)
+                    .frame(width: narrow ? 170 : 240, alignment: .trailing)
+            } else {
+                Text(line.long).font(COSType.body(12.5)).foregroundStyle(wordsColor(line)).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .frame(minHeight: 56)
+    }
+    private func estimateBlock(_ texts: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(texts, id: \.self) { text in
+                if text.hasPrefix("No estimate") {
+                    Text(text).font(COSType.body(12)).foregroundStyle(COSPalette.subtle)
+                } else {
+                    (Text("Estimate: ").fontWeight(.semibold).foregroundColor(.primary) + Text(text).foregroundColor(COSPalette.subtle)).font(COSType.body(12))
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 40, alignment: .topLeading)
     }
 }
 

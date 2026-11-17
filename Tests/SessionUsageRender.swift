@@ -19,6 +19,18 @@ import SwiftUI
         // 0.5.402: server 7.0.54's four rows (Claude CLI paused with an until, Claude Desktop, Codex, Cursor), from its code.
         let fourPane = try JSONDecoder().decode(PlanPane.self, from: Data(fourFixture.utf8))
         guard fourPane.lines.map(\.provider) == ["claude", "claude_desktop", "codex", "cursor"], fourPane.lines[0].until == "2026-11-17T13:50:00.000Z" else { fatalError("plan: the 7.0.54 fixture did not decode its rows and until") }
+        // Codex review 08:5x: a pane whose rows and estimates wrap (three long estimates, two-line window words), so keeping
+        // only the row names could not hold its height through a read.
+        func wrapped(_ l: PlanLine, _ i: Int) -> PlanLine {
+            PlanLine(provider: l.provider, name: l.name, state: l.state, usedPct: l.usedPct, gonePct: l.gonePct,
+                     windowWords: l.windowWords.isEmpty ? l.windowWords : l.windowWords + ", read from the plan's own reply headers this morning",
+                     short: l.short, shortLong: l.shortLong, long: l.long, quiet: l.quiet, readAt: l.readAt,
+                     estimate: i == 3 ? nil : PlanEstimate(text: "At this week's average pace, \(l.name) reaches its limit about Thursday 4:30 PM, well before its week resets on Saturday night.",
+                                                           arithmetic: "(\(i + 40)% used over 4.2 days of 7, about 10% a day, so the last 60% takes about 6 days.)"),
+                     until: l.until)
+        }
+        let wrapPane = PlanPane(protocolVersion: fourPane.protocolVersion, now: fourPane.now, readAt: fourPane.readAt, closest: fourPane.closest,
+                                others: fourPane.others, lines: fourPane.lines.enumerated().map { wrapped($0.element, $0.offset) })
         let fourNow = PlanRulerPresentation.parse("2026-11-17T13:15:00.000Z")!, fourAfter = PlanRulerPresentation.parse("2026-11-17T14:00:00.000Z")!
         guard cursorPane.closest == "cursor", let cursorTop = PlanRulerPresentation.closest(cursorPane), cursorTop.provider == "cursor", cursorTop.hasRuler,
               cursorTop.usedPct == 97, cursorPane.lines.filter(\.hasRuler).map(\.provider) == ["codex", "cursor"] else { fatalError("plan: the Cursor line did not draw") }
@@ -202,14 +214,14 @@ import SwiftUI
         var planHeights: [String: Int] = [:]
         for dark in [false, true] {
             for width in [1200.0, 760.0] {
-                for state in ["closed", "open", "failed", "reading", "contract-closed", "contract", "cursor-closed", "cursor", "four-closed", "four", "four-reading", "four-failed", "four-expired"] {
+                for state in ["closed", "open", "failed", "reading", "contract-closed", "contract", "cursor-closed", "cursor", "four-closed", "four", "four-reading", "four-failed", "four-expired", "wrap", "wrap-reading", "wrap-failed"] {
                     let plan = PlanRulerStore()
                     plan.offscreen = true
                     plan.open = !state.hasSuffix("closed")
                     // contract: a payload the server should never send (Claude failed, yet with 40% and named closest).
-                    plan.pane = state.hasSuffix("failed") ? nil : state.hasPrefix("contract") ? contractPane : state.hasPrefix("cursor") ? cursorPane : state.hasPrefix("four") ? fourPane : planPane
-                    // A failed read keeps the last pane's rows (0.5.402): three for the 7.0.53 answer, four for 7.0.54's.
-                    plan.schema = PlanRulerPresentation.schema(state.hasPrefix("four") ? fourPane : planPane)
+                    plan.pane = state.hasSuffix("failed") ? nil : state.hasPrefix("contract") ? contractPane : state.hasPrefix("cursor") ? cursorPane : state.hasPrefix("four") ? fourPane : state.hasPrefix("wrap") ? wrapPane : planPane
+                    // A read in flight or a failed read keeps the last pane's rows and geometry (0.5.402), values hidden.
+                    plan.lastPane = state.hasPrefix("four") ? fourPane : state.hasPrefix("wrap") ? wrapPane : planPane
                     plan.clock = { state == "four-expired" ? fourAfter : fourNow }
                     plan.failed = state.hasSuffix("failed")
                     plan.loading = state.hasSuffix("reading")
@@ -234,26 +246,29 @@ import SwiftUI
         }
         // A refresh never changes the height: reading and a failed read take the open height, closed is one row everywhere.
         let closed = Set(planHeights.filter { $0.key.hasSuffix("closed") }.values)
-        guard planHeights.count == 52, closed.count == 1, let closedHeight = closed.first else { fatalError("plan: closed heights differ \(planHeights)") }
+        guard planHeights.count == 64, closed.count == 1, let closedHeight = closed.first else { fatalError("plan: closed heights differ \(planHeights)") }
         for width in [1200, 760] { for theme in ["light", "dark"] {
             let open = planHeights["\(width) \(theme) open"]!
             guard ["failed", "reading", "contract"].allSatisfy({ planHeights["\(width) \(theme) \($0)"] == open }), open > closedHeight,
                   planHeights["\(width) \(theme) cursor"]! > closedHeight else {
                 fatalError("plan: \(width) \(theme) open, failed and reading differ \(planHeights)")
             }
-            // 7.0.54's four rows: reading and a failed read keep all four (numbers hidden) at one height, taller than three.
-            let four = planHeights["\(width) \(theme) four-reading"]!
-            guard planHeights["\(width) \(theme) four-failed"] == four, four > planHeights["\(width) \(theme) reading"]!,
-                  planHeights["\(width) \(theme) four"]! >= four, planHeights["\(width) \(theme) four-expired"]! > closedHeight else {
-                fatalError("plan: \(width) \(theme) the four-row reading and failed heights differ \(planHeights)")
+            // 7.0.54's four rows: open, reading and a failed read are one exact height (the last pane's geometry, values
+            // hidden), taller than three rows; and the same for a pane whose rows and estimates wrap, taller again.
+            let four = planHeights["\(width) \(theme) four"]!, wrap = planHeights["\(width) \(theme) wrap"]!
+            guard planHeights["\(width) \(theme) four-reading"] == four, planHeights["\(width) \(theme) four-failed"] == four,
+                  four > open, planHeights["\(width) \(theme) four-expired"]! > closedHeight,
+                  planHeights["\(width) \(theme) wrap-reading"] == wrap, planHeights["\(width) \(theme) wrap-failed"] == wrap, wrap > four else {
+                fatalError("plan: \(width) \(theme) open, reading and failed heights differ for four or wrapped rows \(planHeights)")
             }
         } }
         // Lead 13:44: the store itself, run here because this harness compiles the view. Two triggers while a read is in
         // flight send one request; a failed read keeps nothing from before; an offscreen store never reads.
-        @MainActor final class PlanProbe { var calls: [Bool] = []; var fail = false; var release = false; var done = false; var returned = 0 }
+        @MainActor final class PlanProbe { var calls: [Bool] = []; var fail = false; var release = false; var done = false; var returned = 0; var active = 0; var most = 0 }
         let probe = PlanProbe()
         let live = PlanRulerStore(read: { refresh in
-            probe.calls.append(refresh)
+            probe.calls.append(refresh); probe.active += 1; probe.most = max(probe.most, probe.active)
+            defer { probe.active -= 1 }
             while !probe.release { try await Task.sleep(nanoseconds: 10_000_000) }
             if probe.fail { throw CocoaError(.fileReadUnknown) }
             return planPane
@@ -272,12 +287,15 @@ import SwiftUI
             while probe.returned < 2 && probe.calls.count < 2 && spins < 200_000 { await Task.yield(); spins += 1 }
             guard probe.calls == [false], probe.returned == 2, live.loading else { fatalError("plan: two triggers in flight sent \(probe.calls)") }
             probe.release = true; await first.value; await second.value; await third.value
-            guard live.pane == planPane, !live.failed, !live.loading else { fatalError("plan: a read did not land") }
+            // The ordinary trigger was answered by the read in flight; Refresh follows it once, after it, never beside it.
+            spins = 0
+            while (live.loading || probe.calls.count < 2) && spins < 200_000 { await Task.yield(); spins += 1 }
+            guard probe.calls == [false, true], probe.most == 1, live.pane == planPane, !live.failed, !live.loading else { fatalError("plan: a read did not land, or Refresh overlapped (\(probe.calls), \(probe.most) at once)") }
             probe.fail = true
             await live.load(refresh: true)
-            guard probe.calls == [false, true], live.pane == nil, live.failed else { fatalError("plan: a failed read kept numbers from before") }
+            guard probe.calls == [false, true, true], live.pane == nil, live.failed else { fatalError("plan: a failed read kept numbers from before") }
             await quiet.load(refresh: true)
-            guard probe.calls == [false, true] else { fatalError("plan: an offscreen store read") }
+            guard probe.calls == [false, true, true] else { fatalError("plan: an offscreen store read") }
             probe.done = true
         }
         let deadline = Date().addingTimeInterval(10)
@@ -322,11 +340,88 @@ import SwiftUI
         let visDeadline = Date().addingTimeInterval(15)
         while !vp.done && Date() < visDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         guard vp.done else { fatalError("plan: the window gate run did not finish") }
+        // Codex review 08:5x, run on live stores with a reader that IGNORES cancellation and answers only when told to:
+        // hiding cancels the read in flight and its late answer (success or failure) never lands; reappearing while it
+        // drains starts exactly one read after it, never two at once; a caller's cancel frees the page; and at midnight a
+        // visible page redraws with no read.
+        @MainActor final class Gate {
+            var calls = 0; var active = 0; var most = 0; var open: Set<Int> = []; var fails: Set<Int> = []; var done = false
+        }
+        let answer: @Sendable (Int) -> PlanPane = { n in
+            PlanPane(protocolVersion: planPane.protocolVersion, now: planPane.now, readAt: "2026-11-17T0\(n):00:00.000Z", closest: planPane.closest, others: planPane.others, lines: planPane.lines)
+        }
+        let gate = Gate()
+        let held = PlanRulerStore(read: { _ in
+            gate.calls += 1; let n = gate.calls; gate.active += 1; gate.most = max(gate.most, gate.active)
+            defer { gate.active -= 1 }
+            // Ignores cancellation on purpose (a cancelled Task.sleep would return at once and spin the main actor).
+            while !gate.open.contains(n) { await withCheckedContinuation { c in DispatchQueue.main.asyncAfter(deadline: .now() + 0.005) { c.resume() } } }
+            if gate.fails.contains(n) { throw CocoaError(.fileReadUnknown) }
+            return answer(n)
+        })
+        Task { @MainActor in
+            func until(_ what: String, _ ok: () -> Bool) async {
+                for _ in 0..<400 { if ok() { return }; try? await Task.sleep(nanoseconds: 5_000_000) }
+                fatalError("plan: \(what)")
+            }
+            func still(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+            // 1. Visible reads (read 1); hidden cancels it: not loading at once, and its late success never lands.
+            held.setVisible(true); await until("the first visible change did not read") { gate.calls == 1 && held.loading }
+            held.setVisible(false)
+            guard !held.loading else { fatalError("plan: hiding left the page reading") }
+            gate.open.insert(1); await until("read 1 did not drain") { gate.active == 0 }; await still(0.05)
+            guard held.pane == nil, !held.failed, !held.loading, gate.calls == 1 else { fatalError("plan: a read cancelled by hiding published (\(String(describing: held.pane?.readAt)))") }
+            // 2. Visible (read 2), hidden, visible again at once: one successor waits for read 2 to drain, never beside it.
+            held.setVisible(true); await until("hidden then visible did not read") { gate.calls == 2 }
+            held.setVisible(false); held.setVisible(true)
+            guard held.loading, gate.calls == 2 else { fatalError("plan: reappearing while a read drains dropped its read or overlapped (\(gate.calls))") }
+            gate.fails.insert(2); gate.open.insert(2)
+            await until("no single read after the cancelled one drained") { gate.calls == 3 }
+            guard held.pane == nil, !held.failed, gate.most == 1 else { fatalError("plan: the cancelled read's failure landed, or two reads ran at once (\(gate.most))") }
+            gate.open.insert(3); await until("the successor did not land") { held.pane?.readAt == answer(3).readAt && !held.loading }
+            guard gate.calls == 3, gate.most == 1 else { fatalError("plan: more than one successor (\(gate.calls))") }
+            // 3. A caller's cancel (Refresh's task cancelled): the page stops reading at once and the late answer never lands.
+            let refresh = Task { @MainActor in await held.load(refresh: true) }
+            await until("Refresh did not read") { gate.calls == 4 }
+            refresh.cancel(); await until("a cancelled Refresh left the page reading") { !held.loading }
+            gate.open.insert(4); await until("read 4 did not drain") { gate.active == 0 }; await still(0.05)
+            guard held.pane?.readAt == answer(3).readAt, !held.failed else { fatalError("plan: a cancelled Refresh published") }
+            // 4. Hidden with nothing in flight: no read, no wake.
+            held.setVisible(false); await still(0.1)
+            guard gate.calls == 4 else { fatalError("plan: hiding read") }
+            gate.done = true
+        }
+        let gateDeadline = Date().addingTimeInterval(15)
+        while !gate.done && Date() < gateDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        guard gate.done else { fatalError("plan: the cancellation run did not finish") }
+        // Midnight while visible: the clock starts 0.4 s before the next local midnight. One read on appearing, then one
+        // redraw just after midnight (the page's time moves past it, so "Read 11:59 PM." becomes "Read yesterday …"), no read.
+        @MainActor final class Night { var calls = 0; var done = false }
+        let night = Night()
+        let midnight = PlanRulerPresentation.nextMidnight(after: Date().addingTimeInterval(86_400))
+        let start = Date()
+        let late = PlanRulerStore(read: { _ in night.calls += 1; return planPane })
+        late.clock = { midnight.addingTimeInterval(-0.4 + Date().timeIntervalSince(start)) }
+        Task { @MainActor in
+            late.setVisible(true)
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard night.calls == 1, late.now < midnight else { fatalError("plan: the midnight store did not read once before midnight") }
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            guard late.now >= midnight else { fatalError("plan: a visible page did not redraw at midnight (\(late.now) < \(midnight))") }
+            guard night.calls == 1 else { fatalError("plan: the midnight redraw read (\(night.calls))") }
+            late.setVisible(false)
+            night.done = true
+        }
+        let nightDeadline = Date().addingTimeInterval(6)
+        while !night.done && Date() < nightDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        guard night.done else { fatalError("plan: the midnight run did not finish") }
+        print("PASS: plan cancellation: hiding cancels the read in flight and its late success or failure never lands; reappearing while it drains reads once after it, never two at once; a cancelled Refresh frees the page and never publishes")
+        print("PASS: plan midnight: a visible page redraws just after midnight with no read")
         print("PASS: plan window gate: one read per hidden-to-visible change, none on a repeat; one read at a pause end while visible, none when hidden")
-        print("PASS: plan store executed: two triggers in flight send one request; a failed read keeps nothing; offscreen never reads")
+        print("PASS: plan store executed: an ordinary trigger in flight is answered by that read; Refresh follows it once, never beside it; a failed read keeps nothing; offscreen never reads")
         print("PASS: plan ruler heights: closed \(closedHeight) pt everywhere; open, failed and reading equal at each width and theme")
         print("PASS: plan Cursor line (server 7.0.45 output, switched on) decodes, is the closest, draws its ruler, and keeps the closed row's height")
-        print("PASS: plan four rows (server 7.0.54): reading and a failed read keep all four at one height; an ended pause renders")
+        print("PASS: plan four rows (server 7.0.54): open, reading and a failed read are one exact height, as is a pane whose rows and estimates wrap; an ended pause renders")
         for dark in [false, true] {
             let detail = SessionUsageInspector(title: "Saturday, Oct 24, 2026", rows: rows.filter { $0.day == month + "-24" }, excludingCacheReads: false, measure: .tokens,
                 isPeriod: true, canGoEarlier: true, canGoLater: false, comparison: nil, onStep: { _ in }, onClear: {}, onInspectDay: { _ in })
