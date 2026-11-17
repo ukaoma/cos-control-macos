@@ -149,9 +149,29 @@ import SwiftUI
         }
         let still3 = Host(COSMoleculeRailArtwork(form: .full, frame: 3, dark: true, highResolution: true).foregroundStyle(TodayInk.ink), width: 75.2030947776, height: 20, dark: true)
         let still3PNG = still3.png(); still3.close()
-        let live = frames(playback(), seconds: 2.5)
-        print("measure: the live owner showed \(live.distinct) distinct frames in 2.5 s offscreen")
-        check(live.distinct >= 6, "[live] the owner steps through frames: at least 6 of the strip's 10 distinct cells in 2.5 s, one full 2 s cycle plus (\(live.distinct); an offscreen window that never ticks would show 1)")
+        // Lead 10:42 (owed): no check here may depend on how many frames a loaded Mac draws in wall-clock time.
+        // (a) The clock with no wall clock: at 25 fixed injected times, each the middle of a cell's slot, the policy the view's
+        //     TimelineView reads (COSMoleculePolicy.frame(at:)) picks cells 0 to 23 in order, then cell 0 again.
+        // (b) The mounted owner moves at all: read until a frame differs from the first, for up to 10 s. Load can slow
+        //     that, but only a view that never ticks fails it. The 2.5 s count is printed as a measure, never checked.
+        let cycleStart = 3600.0   // 1,800 whole 2 s cycles after the reference date: phase 0
+        let clock = (0...24).map { k in
+            COSMoleculePolicy.frame(at: Date(timeIntervalSinceReferenceDate: cycleStart + (Double(k) + 0.5) * COSMoleculePolicy.frameInterval))
+        }
+        let measured = frames(playback(), seconds: 2.5)
+        print("measure: the live owner showed \(measured.distinct) distinct frames in 2.5 s offscreen")
+        func movesWithin(_ seconds: Double) -> (moved: Bool, after: Double) {
+            let host = Host(COSMoleculeRailMark(form: .full, activity: working, playback: playback()).foregroundStyle(TodayInk.ink), width: 75.2030947776, height: 20, dark: true)
+            pump(0.3)
+            let first = host.png(), start = Date()
+            var moved = false
+            while !moved && Date().timeIntervalSince(start) < seconds { pump(1.0 / 24); moved = host.png() != first }
+            let after = Date().timeIntervalSince(start); host.close()
+            return (moved, after)
+        }
+        let motion = movesWithin(10)
+        check(clock == Array(0..<24) + [0] && motion.moved,
+              "[live] the clock picks cells 0 to 23 in order at fixed injected times, then 0 again, and the mounted owner moves (\(clock == Array(0..<24) + [0] ? "clock right" : "clock \(clock)"); moved after \(String(format: "%.2f", motion.after)) s of 10)")
         let hidden = frames(playback(visible: false), seconds: 0.6)
         check(hidden.distinct == 1 && hidden.png == hidden.still && hidden.png == still3PNG, "[hidden] one still frame 03 over 0.6 s (\(hidden.distinct) distinct)")
         let notOwner = frames(playback(owner: false), seconds: 0.6)
