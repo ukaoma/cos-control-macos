@@ -450,6 +450,9 @@ need("if hub != nil {" in classic_look and "COSLookHelperLine(chosenRaw: cosLook
 look_line = views[views.index("struct COSLookHelperLine: View {"):views.index("enum COSLook: String, CaseIterable, Sendable {")]
 need("ForEach(COSLook.helperLines, id: \\.self) { Text($0).hidden() }" in look_line and ".fixedSize(horizontal: false, vertical: true)" in look_line,
      "[row height] the Look line is always drawn at its tallest wording's height, so the tap moves nothing below it")
+app_init = (root / "Sources/COSControlApp.swift").read_text()
+app_init = app_init[app_init.index("    init() {"):app_init.index("let model = ControllerModel()")]
+need("_ = COSLook.current" in app_init, "[option B] the app applies a waiting look at launch, before any view exists (never inside a view update)")
 look_set = look_enum[look_enum.index("    static func set(_ look: COSLook) {"):look_enum.index("    @MainActor static func applyChosen() {")]
 need("appliedKey" not in look_set and "refreshOpenWindows" not in look_set,
      "[option B] the tap never writes the drawn look or redraws a window, so nothing in Settings is rebuilt by it")

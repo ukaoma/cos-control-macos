@@ -12,6 +12,9 @@ struct COSControlApp: App {
 
     init() {
         ControlInstance.shared.claimOrExit()
+        // 0.5.402 option B: a look chosen before quit is applied here, before any view exists, so the launch apply never
+        // writes defaults inside a view update (Q1 2026-11-17 08:56).
+        _ = COSLook.current
         let model = ControllerModel()
         let activityWindow = ActivityWindowPresenter()
         let sessionPet = SessionPetPresenter()
