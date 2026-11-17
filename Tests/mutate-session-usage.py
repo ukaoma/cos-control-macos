@@ -1145,7 +1145,8 @@ MUTANTS += [
     ("plan: an ended line keeps its estimate", "readAt: line.readAt, estimate: nil, until: line.until)", "readAt: line.readAt, estimate: line.estimate, until: line.until)", "plan: an ended limit reads Limit over", CORE),
     ("plan: the closed row's words stay stale", 'others: rest.isEmpty ? "" : rest.joined(separator: ". ") + ".", lines: lines)', "others: pane.others, lines: lines)", "plan: the closed row's words and the estimates follow the ended lines", CORE),
     ("plan: a past end schedules a wake", "compactMap { $0.until.flatMap(parse) }.filter { $0 > now }.min()", "compactMap { $0.until.flatMap(parse) }.min()", "plan: one wake at the next end ahead; none for an end already past", CORE),
-    ("plan: a failed read forgets its rows", "return (self.schema(pane) ?? schema ?? defaultSchema).map {", "return defaultSchema.map {", "plan: a failed read after an older server's answer keeps its three rows, numbers hidden", CORE),
+    # Codex 12:5x: this line serves reading AND a failed read, so the reading check (which runs first) is an accurate kill too.
+    ("plan: reading and a failed read forget their rows", "return (self.schema(pane) ?? schema ?? defaultSchema).map {", "return defaultSchema.map {", ("plan: reading keeps the rows and hides the numbers", "plan: a failed read after an older server's answer keeps its three rows, numbers hidden"), CORE),
     ("plan: the old three rows by default", '("claude", "Claude CLI"), ("claude_desktop", "Claude Desktop"), ("codex", "Codex"), ("cursor", "Cursor")]', '("claude", "Claude"), ("codex", "Codex"), ("cursor", "Cursor")]', "plan: before any read, server 7.0.54's four rows", CORE),
 ]
 
