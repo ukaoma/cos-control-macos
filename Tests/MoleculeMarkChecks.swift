@@ -46,6 +46,20 @@ import SwiftUI
         func close() { window.contentView = nil; window.close() }
     }
 
+    /// A cut cell's exact pixels (drawn into its own RGBA buffer, since a cropped CGImage shares the whole strip's data).
+    static func cellKey(_ image: NSImage?) -> Data {
+        guard let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return Data() }
+        let w = cg.width, h = cg.height
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        let drawn = bytes.withUnsafeMutableBytes { raw -> Bool in
+            guard let ctx = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        return drawn ? Data(bytes) : Data()
+    }
+
     static func pump(_ seconds: Double) { let end = Date().addingTimeInterval(seconds); while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) } }
 
     static func cpuSeconds() -> Double {
@@ -69,17 +83,25 @@ import SwiftUI
         for _ in 0..<3 { for dark in [true, false] { _ = COSMoleculeImages.glass(dark: dark); for hi in [true, false] { for i in 0..<24 { _ = COSMoleculeImages.frame(i, dark: dark, highResolution: hi) } } } }
         check(reads == 6 && COSMoleculeImages.diskReads == 6, "[resources] six disk reads in all, none per frame (\(reads) then \(COSMoleculeImages.diskReads))")
 
-        // 2. Frame stepping: 24 distinct working frames, and the glass differs from all of them (full lockup, 2x).
+        // 2. Frame stepping (full lockup, 2x). The accepted strip (hash-pinned by molecule-resource-checks.py) is three pulses
+        //    out of a rest pose: 24 cells, 10 distinct (rest 0, 6-8, 14-16, 22-23; 1=5, 2=4, 9=13, 10=12, 17=21, 18=20; 3, 11 and
+        //    19 alone). So the rendered frames must group exactly as the strip's own cells group, 10 distinct, and the glass is
+        //    none of them. A slice that repeats, shifts or drops a cell changes the grouping and fails here.
         for dark in [true, false] {
-            var seen = Set<Data>()
+            let cells = (0..<24).map { cellKey(COSMoleculeImages.frame($0, dark: dark, highResolution: true)) }
+            var rendered: [Data] = []
             for i in 0..<24 {
                 let host = Host(COSMoleculeRailArtwork(form: .full, frame: i, dark: dark, highResolution: true).foregroundStyle(TodayInk.ink),
                                 width: 75.2030947776, height: 20, dark: dark)
-                seen.insert(host.png()); host.close()
+                rendered.append(host.png()); host.close()
             }
             let glass = Host(COSMoleculeRailArtwork(form: .full, frame: nil, dark: dark, highResolution: true).foregroundStyle(TodayInk.ink), width: 75.2030947776, height: 20, dark: dark)
             let glassPNG = glass.png(); glass.close()
-            check(seen.count == 24 && !seen.contains(glassPNG), "[frames] 24 distinct working frames and a distinct glass, \(dark ? "dark" : "light") (\(seen.count))")
+            var mismatched = 0
+            for i in 0..<24 { for j in (i + 1)..<24 where (cells[i] == cells[j]) != (rendered[i] == rendered[j]) { mismatched += 1 } }
+            let sourceDistinct = Set(cells).count, renderedDistinct = Set(rendered).count
+            check(!cells.contains(Data()) && sourceDistinct == 10 && renderedDistinct == 10 && mismatched == 0 && !rendered.contains(glassPNG),
+                  "[frames] the 24 rendered frames group exactly as the strip's cells (\(sourceDistinct) distinct in the strip, \(renderedDistinct) rendered, \(mismatched) pairs differ) and the glass is none of them, \(dark ? "dark" : "light")")
         }
 
         // 3. The wordmark and its gap are the plain lockup's, pixel for pixel (only the molecule region changes).
@@ -113,7 +135,7 @@ import SwiftUI
         let still3PNG = still3.png(); still3.close()
         let live = frames(playback(), seconds: 2.5)
         print("measure: the live owner showed \(live.distinct) distinct frames in 2.5 s offscreen")
-        check(live.distinct >= 12, "[live] the owner steps through frames (\(live.distinct) distinct in 2.5 s; an offscreen window that never ticks would show 1)")
+        check(live.distinct >= 6, "[live] the owner steps through frames: at least 6 of the strip's 10 distinct cells in 2.5 s, one full 2 s cycle plus (\(live.distinct); an offscreen window that never ticks would show 1)")
         let hidden = frames(playback(visible: false), seconds: 0.6)
         check(hidden.distinct == 1 && hidden.png == hidden.still && hidden.png == still3PNG, "[hidden] one still frame 03 over 0.6 s (\(hidden.distinct) distinct)")
         let notOwner = frames(playback(owner: false), seconds: 0.6)

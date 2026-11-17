@@ -1,7 +1,7 @@
 #!/bin/zsh
 # 0.5.402 native molecule, by hand and at D4's merge: the pure policy checks (COSMoleculeCore.swift alone), the six assets
 # (Tests/molecule-resource-checks.py), then the whole app with Tests/MoleculeMarkChecks.swift and Resources/MoleculeMarks
-# beside the binary: resources decoded once, 24 distinct frames, the wordmark unchanged, live stepping, still when hidden or
+# beside the binary: resources decoded once, the frames grouped as the strip's 10 distinct cells, the wordmark unchanged, live stepping, still when hidden or
 # not the owner, a CPU reading, and review PNGs in <folder>. A scratch home; no window is ordered in, nothing is clicked.
 set -euo pipefail
 ROOT="${0:A:h:h}"
