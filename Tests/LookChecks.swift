@@ -25,6 +25,15 @@ import Vision
         return out
     }
     static func hex(_ value: UInt32) -> [Int] { [Int((value >> 16) & 0xff), Int((value >> 8) & 0xff), Int(value & 0xff)] }
+    /// WCAG contrast of two sRGB colours (0 to 255).
+    static func planContrast(_ a: [Int], _ b: [Int]) -> Double {
+        func lum(_ c: [Int]) -> Double {
+            let l = c.map { v -> Double in let s = Double(v) / 255; return s <= 0.03928 ? s / 12.92 : pow((s + 0.055) / 1.055, 2.4) }
+            return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]
+        }
+        let x = lum(a), y = lum(b)
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
     static func near(_ a: [Int], _ b: [Int], _ tolerance: Int = 3) -> Bool { a.count == 3 && b.count == 3 && zip(a, b).allSatisfy { abs($0 - $1) <= tolerance } }
 
     static func pump(_ seconds: Double = 0.4) {
@@ -315,7 +324,12 @@ import Vision
             COSLook.set(look); COSLook.applyChosen()
             for provider in ["claude", "claude_desktop"] {
                 let ink = NSColor(PlanRulerStyle.color(provider))
-                check(near(rgb(ink, .aqua), [184, 98, 40], 1), "[plan \(look.rawValue) light] \(provider) orange")
+                check(near(rgb(ink, .aqua), [180, 95, 38], 1), "[plan \(look.rawValue) light] \(provider) orange")
+                // The lead 12:1x: 4.5:1 or better against the plan ruler's card (COSPalette.card), in each look and appearance.
+                for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                    let r = planContrast(rgb(ink, appearance), rgb(NSColor(COSPalette.card), appearance))
+                    check(r >= 4.5, "[plan \(look.rawValue) \(appearance == .aqua ? "light" : "dark")] \(provider) orange \(String(format: "%.2f", r)):1 on the card, under 4.5")
+                }
                 check(near(rgb(ink, .darkAqua), [226, 146, 92], 1), "[plan \(look.rawValue) dark] \(provider) orange")
                 for state in ["fresh", "older", "limit", "reading", "not_read", "failed", "paused"] {
                     let line = PlanLine(provider: provider, name: provider, state: state, usedPct: 48, gonePct: 17,

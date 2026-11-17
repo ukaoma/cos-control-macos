@@ -31,6 +31,38 @@ import SwiftUI
         }
         let wrapPane = PlanPane(protocolVersion: fourPane.protocolVersion, now: fourPane.now, readAt: fourPane.readAt, closest: fourPane.closest,
                                 others: fourPane.others, lines: fourPane.lines.enumerated().map { wrapped($0.element, $0.offset) })
+        // 0.5.402 Claude orange (Miles 11:25, the lead 12:0x, Codex 38570814): both Claude rows fresh, both older, both at their
+        // limit, on 7.0.54's four rows. Rendered, measured for height, and counted for orange pixels below.
+        func restate(_ l: PlanLine, _ state: String) -> PlanLine {
+            guard PlanRulerStyle.isClaude(l.provider) else { return l }
+            return PlanLine(provider: l.provider, name: l.name, state: state, usedPct: state == "limit" ? 100 : l.provider == "claude" ? 62 : 48, gonePct: 18,
+                            windowWords: "Nov 14, 2:00 AM to Nov 21, 2:00 AM", short: state == "limit" ? "Limit reached" : "48% used", shortLong: state == "limit" ? "Limit reached" : "48% used, resets Fri",
+                            long: state == "older" ? "48% used. Read 40 min ago; it may have moved." : state == "limit" ? "Limit reached." : "48% used. 18% of the week gone.",
+                            quiet: l.name + " 48% used", readAt: l.readAt, estimate: nil, until: nil)
+        }
+        let orangePanes = Dictionary(uniqueKeysWithValues: ["fresh", "older", "limit"].map { s in
+            ("orange-" + s, PlanPane(protocolVersion: fourPane.protocolVersion, now: fourPane.now, readAt: fourPane.readAt, closest: "claude_desktop",
+                                     others: fourPane.others, lines: fourPane.lines.map { restate($0, s) }))
+        })
+        // Pixels at the Claude orange (within 6 per channel) in a drawing, at the drawing's appearance.
+        var orangeCounts: [String: Int] = [:]
+        func orangeRGB(_ dark: Bool) -> [Int] {
+            var out = [0, 0, 0]
+            NSAppearance(named: dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance {
+                let c = NSColor(PlanRulerStyle.claudeOrange).usingColorSpace(.sRGB)!
+                out = [c.redComponent, c.greenComponent, c.blueComponent].map { Int(($0 * 255).rounded()) }
+            }
+            return out
+        }
+        func countNear(_ rep: NSBitmapImageRep, _ want: [Int]) -> Int {
+            var n = 0
+            for y in stride(from: 0, to: rep.pixelsHigh, by: 2) { for x in stride(from: 0, to: rep.pixelsWide, by: 2) {
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                let got = [c.redComponent, c.greenComponent, c.blueComponent].map { Int(($0 * 255).rounded()) }
+                if zip(got, want).allSatisfy({ abs($0 - $1) <= 6 }) { n += 1 }
+            } }
+            return n
+        }
         let fourNow = PlanRulerPresentation.parse("2026-11-17T13:15:00.000Z")!, fourAfter = PlanRulerPresentation.parse("2026-11-17T14:00:00.000Z")!
         guard cursorPane.closest == "cursor", let cursorTop = PlanRulerPresentation.closest(cursorPane), cursorTop.provider == "cursor", cursorTop.hasRuler,
               cursorTop.usedPct == 97, cursorPane.lines.filter(\.hasRuler).map(\.provider) == ["codex", "cursor"] else { fatalError("plan: the Cursor line did not draw") }
@@ -214,14 +246,14 @@ import SwiftUI
         var planHeights: [String: Int] = [:]
         for dark in [false, true] {
             for width in [1200.0, 760.0] {
-                for state in ["closed", "open", "failed", "reading", "contract-closed", "contract", "cursor-closed", "cursor", "four-closed", "four", "four-reading", "four-failed", "four-expired", "wrap", "wrap-reading", "wrap-failed"] {
+                for state in ["closed", "open", "failed", "reading", "contract-closed", "contract", "cursor-closed", "cursor", "four-closed", "four", "four-reading", "four-failed", "four-expired", "wrap", "wrap-reading", "wrap-failed", "orange-fresh", "orange-older", "orange-limit"] {
                     let plan = PlanRulerStore()
                     plan.offscreen = true
                     plan.open = !state.hasSuffix("closed")
                     // contract: a payload the server should never send (Claude failed, yet with 40% and named closest).
-                    plan.pane = state.hasSuffix("failed") ? nil : state.hasPrefix("contract") ? contractPane : state.hasPrefix("cursor") ? cursorPane : state.hasPrefix("four") ? fourPane : state.hasPrefix("wrap") ? wrapPane : planPane
+                    plan.pane = state.hasSuffix("failed") ? nil : state.hasPrefix("contract") ? contractPane : state.hasPrefix("cursor") ? cursorPane : state.hasPrefix("four") ? fourPane : state.hasPrefix("wrap") ? wrapPane : orangePanes[state] ?? planPane
                     // A read in flight or a failed read keeps the last pane's rows and geometry (0.5.402), values hidden.
-                    plan.lastPane = state.hasPrefix("four") ? fourPane : state.hasPrefix("wrap") ? wrapPane : planPane
+                    plan.lastPane = state.hasPrefix("four") ? fourPane : state.hasPrefix("wrap") ? wrapPane : orangePanes[state] ?? planPane
                     plan.clock = { state == "four-expired" ? fourAfter : fourNow }
                     plan.failed = state.hasSuffix("failed")
                     plan.loading = state.hasSuffix("reading")
@@ -239,6 +271,10 @@ import SwiftUI
                     print("plan \(Int(width)) \(dark ? "dark" : "light") \(state): \(Int(host.frame.height)) pt tall")
                     guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { fatalError("plan bitmap unavailable") }
                     host.cacheDisplay(in: host.bounds, to: rep)
+                    if state.hasPrefix("orange-") {
+                        let n = countNear(rep, orangeRGB(dark)); orangeCounts["\(Int(width)) \(dark ? "dark" : "light") \(state)"] = n
+                        print("plan \(Int(width)) \(dark ? "dark" : "light") \(state): \(n) Claude-orange pixels (every second pixel)")
+                    }
                     try rep.representation(using: .png, properties: [:])!.write(to: out.appendingPathComponent("usage-plan-\(Int(width))-\(dark ? "dark" : "light")-\(state).png"))
                     window.close()
                 }
@@ -246,7 +282,7 @@ import SwiftUI
         }
         // A refresh never changes the height: reading and a failed read take the open height, closed is one row everywhere.
         let closed = Set(planHeights.filter { $0.key.hasSuffix("closed") }.values)
-        guard planHeights.count == 64, closed.count == 1, let closedHeight = closed.first else { fatalError("plan: closed heights differ \(planHeights)") }
+        guard planHeights.count == 76, closed.count == 1, let closedHeight = closed.first else { fatalError("plan: closed heights differ \(planHeights)") }
         for width in [1200, 760] { for theme in ["light", "dark"] {
             let open = planHeights["\(width) \(theme) open"]!
             guard ["failed", "reading", "contract"].allSatisfy({ planHeights["\(width) \(theme) \($0)"] == open }), open > closedHeight,
@@ -260,6 +296,16 @@ import SwiftUI
                   four > open, planHeights["\(width) \(theme) four-expired"]! > closedHeight,
                   planHeights["\(width) \(theme) wrap-reading"] == wrap, planHeights["\(width) \(theme) wrap-failed"] == wrap, wrap > four else {
                 fatalError("plan: \(width) \(theme) open, reading and failed heights differ for four or wrapped rows \(planHeights)")
+            }
+            // Claude orange: the colour changes nothing in the layout (all three states draw at the four-row open height), a
+            // fresh pair of Claude bars is orange, an older pair is faded (only the two chips keep the full orange), and a pair
+            // at its limit draws the native danger fill (again only the chips are orange).
+            let fresh = orangeCounts["\(width) \(theme) orange-fresh"]!, older = orangeCounts["\(width) \(theme) orange-older"]!, limit = orangeCounts["\(width) \(theme) orange-limit"]!
+            guard ["orange-fresh", "orange-older", "orange-limit"].allSatisfy({ planHeights["\(width) \(theme) \($0)"] == four }) else {
+                fatalError("plan: \(width) \(theme) the Claude orange states changed the open height \(planHeights)")
+            }
+            guard older > 0, limit > 0, fresh >= 4 * older, fresh >= 4 * limit else {
+                fatalError("plan: \(width) \(theme) Claude orange pixels: fresh \(fresh), older \(older), limit \(limit) (older bars must fade and limits must not be orange; the chips stay orange)")
             }
         } }
         // Lead 13:44: the store itself, run here because this harness compiles the view. Two triggers while a read is in
@@ -468,6 +514,7 @@ import SwiftUI
         print("PASS: plan store executed: an ordinary trigger in flight is answered by that read; Refresh follows it once, never beside it; a failed read keeps nothing; offscreen never reads")
         print("PASS: plan ruler heights: closed \(closedHeight) pt everywhere; open, failed and reading equal at each width and theme")
         print("PASS: plan Cursor line (server 7.0.45 output, switched on) decodes, is the closest, draws its ruler, and keeps the closed row's height")
+        print("PASS: plan Claude orange: both Claude rows' bars orange when fresh, faded when older, the danger fill at a limit; chips orange throughout; no height change \(orangeCounts.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))")
         print("PASS: plan four rows (server 7.0.54): open, reading and a failed read are one exact height, as is a pane whose rows and estimates wrap; an ended pause renders")
         for dark in [false, true] {
             let detail = SessionUsageInspector(title: "Saturday, Oct 24, 2026", rows: rows.filter { $0.day == month + "-24" }, excludingCacheReads: false, measure: .tokens,

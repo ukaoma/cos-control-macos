@@ -2207,11 +2207,12 @@ final class PlanRulerStore: ObservableObject {
 }
 
 /// Plan-only provider ink: Claude CLI and Desktop share orange in either look. Usage chart series stay independent.
+/// Light #b45f26 (4.56:1 on the white card, the lead 12:1x: 4.5:1 or better), dark #e2925c; the same on Control Web 7.0.55.
 enum PlanRulerStyle {
     static func isClaude(_ provider: String) -> Bool { provider == "claude" || provider == "claude_desktop" }
     static let claudeOrange = Color(nsColor: COSLook.color(
-        amber: (COSLook.hex(0xb86228), COSLook.hex(0xe2925c)),
-        espresso: (COSLook.hex(0xb86228), COSLook.hex(0xe2925c))))
+        amber: (COSLook.hex(0xb45f26), COSLook.hex(0xe2925c)),
+        espresso: (COSLook.hex(0xb45f26), COSLook.hex(0xe2925c))))
     static func color(_ provider: String) -> Color {
         switch provider {
         case "claude", "claude_desktop": return claudeOrange
