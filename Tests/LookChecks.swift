@@ -105,8 +105,8 @@ import SwiftUI
     /// The accessibility element whose label starts with a prefix (the hub's sidebar labels each category "General, <status>").
     static func axFind(_ root: Any, _ prefix: String, _ depth: Int = 0) -> NSAccessibilityProtocol? {
         guard depth < 60, let element = root as? NSAccessibilityProtocol else { return nil }
-        if let label = element.accessibilityLabel?(), label.hasPrefix(prefix) { return element }
-        for child in element.accessibilityChildren?() ?? [] { if let hit = axFind(child, prefix, depth + 1) { return hit } }
+        if let label = element.accessibilityLabel(), label.hasPrefix(prefix) { return element }
+        for child in element.accessibilityChildren() ?? [] { if let hit = axFind(child, prefix, depth + 1) { return hit } }
         return nil
     }
     static func snapshot(_ host: NSView) -> NSBitmapImageRep {
@@ -150,12 +150,12 @@ import SwiftUI
             check(textFields(in: host).contains { $0.stringValue == "quilt-unsaved" } && model.domainOptions.map(\.name) == ["quilt", "personal"],
                   "[draft] the edit is typed and not saved: \(textFields(in: host).map(\.stringValue))")
             let general = axFind(host, SettingsHubCategory.general.title + ",")
-            general?.accessibilityPerformPress?(); pump(1.2)
+            _ = general?.accessibilityPerformPress(); pump(1.2)
             check(general != nil && !textFields(in: host).contains { $0.stringValue == "quilt-unsaved" }, "[draft] General is open and the Work fields are gone")
             COSLook.set(.espresso); pump(1.0)
             check(COSLook.chosen == .espresso && COSLook.current == .amber, "[draft] the tap on General saved Espresso; the window still draws Amber")
             let work = axFind(host, SettingsHubCategory.work.title + ",")
-            work?.accessibilityPerformPress?(); pump(1.2)
+            _ = work?.accessibilityPerformPress(); pump(1.2)
             check(work != nil && textFields(in: host).contains { $0.stringValue == "quilt-unsaved" },
                   "[draft] back on Work after the tap, the unsaved task folder edit is still there: \(textFields(in: host).map(\.stringValue))")
             COSLook.set(.amber); COSLook.applyChosen()
