@@ -31,22 +31,28 @@ import SwiftUI
         while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
     }
 
-    /// The colour of the middle pixel of a host view, drawn off screen. With `srgb`, into a bitmap tagged sRGB, so the value read
-    /// back is sRGB whatever the window's colour space (2026-11-17: the window's own caching bitmap read #a8481a back as
-    /// [173, 98, 52]); without it, through the window's own caching bitmap, printed for the record only.
-    static func middlePixel(_ host: NSView, srgb: Bool = true) -> [Int] {
+    /// The colour of the middle pixel of a host view, drawn off screen through the window's caching bitmap. That read converts
+    /// colour space (2026-11-17: a fixed sRGB #a8481a reads back as [173, 98, 52]), so drawings are only ever compared with a
+    /// control of the expected colour read through this same path, never with raw hex.
+    static func middlePixel(_ host: NSView) -> [Int] {
         host.layoutSubtreeIfNeeded(); host.displayIfNeeded()
-        let rep: NSBitmapImageRep
-        if srgb {
-            rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(host.bounds.width), pixelsHigh: Int(host.bounds.height), bitsPerSample: 8,
-                                   samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .calibratedRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-                .retagging(with: .sRGB)!
-        } else {
-            rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
-        }
+        let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
         host.cacheDisplay(in: host.bounds, to: rep)
         let c = rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)!.usingColorSpace(.sRGB)!
         return [c.redComponent, c.greenComponent, c.blueComponent].map { Int(($0 * 255).rounded()) }
+    }
+
+    /// A fixed sRGB colour drawn in this window and read back the same way as the view under test (lead 2026-11-17 07:2x).
+    static func control(_ value: UInt32, in window: NSWindow) -> [Int] {
+        let c = hex(value)
+        let view = NSHostingView(rootView: Rectangle().fill(Color(nsColor: NSColor(srgbRed: CGFloat(c[0]) / 255, green: CGFloat(c[1]) / 255, blue: CGFloat(c[2]) / 255, alpha: 1)))
+            .frame(width: 40, height: 40).cosControlTheme())
+        window.contentView = view
+        view.frame = NSRect(x: 0, y: 0, width: 40, height: 40)
+        pump(0.6)
+        let read = middlePixel(view)
+        window.contentView = nil
+        return read
     }
 
     static func main() async {
@@ -91,41 +97,30 @@ import SwiftUI
         }
 
         // The repaint: a drawn view takes the new look after the Settings row's set and refresh, with no rebuild. A window that
-        // follows the system (nil appearance, as his windows do) is drawn too, and keeps following it after the refresh.
+        // follows the system (nil appearance, as his windows do) is drawn too, and keeps following it after the refresh. Each drawing
+        // is compared with a control of its expected colour, drawn in the same window and read the same way.
         COSLook.set(.amber)
         for appearance in [NSAppearance.Name.aqua, .darkAqua, nil] {
-            let host = NSHostingView(rootView: Rectangle().fill(TodayInk.accent).frame(width: 40, height: 40).cosControlTheme())
             let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 40, height: 40), styleMask: [.borderless], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.appearance = appearance.flatMap { NSAppearance(named: $0) }
+            let dark = window.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let side = (appearance == nil ? "system " : "") + (dark ? "dark" : "light")
+            let amberControl = control(dark ? 0xf29a45 : 0xa8481a, in: window), espressoControl = control(dark ? 0xd9b06a : 0x89662d, in: window)
+            check(zip(amberControl, espressoControl).contains { abs($0 - $1) > 12 }, "[repaint \(side)] the Amber and Espresso controls read apart: \(amberControl) and \(espressoControl)")
+            let host = NSHostingView(rootView: Rectangle().fill(TodayInk.accent).frame(width: 40, height: 40).cosControlTheme())
             window.contentView = host
             host.frame = NSRect(x: 0, y: 0, width: 40, height: 40)
             pump(1.0)
-            let dark = window.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            let side = (appearance == nil ? "system " : "") + (dark ? "dark" : "light")
-            // The control (lead 2026-11-17 07:2x): a fixed sRGB #a8481a, in the same window, read through both bitmaps. The sRGB read must
-            // give it back exactly; the window's own caching bitmap is printed so a colour-space shift is visible as such.
-            let control = NSHostingView(rootView: Rectangle().fill(Color(nsColor: NSColor(srgbRed: 168 / 255, green: 72 / 255, blue: 26 / 255, alpha: 1)))
-                .frame(width: 40, height: 40).cosControlTheme())
-            window.contentView = control
-            control.frame = NSRect(x: 0, y: 0, width: 40, height: 40)
-            pump(0.6)
-            let controlSRGB = middlePixel(control), controlCache = middlePixel(control, srgb: false)
-            window.contentView = host
-            host.frame = NSRect(x: 0, y: 0, width: 40, height: 40)
-            pump(0.6)
-            print("look diagnostic [\(side)]: control #a8481a reads \(controlSRGB) through the sRGB bitmap and \(controlCache) through the window's caching bitmap; "
-                  + "the Amber accent view reads \(middlePixel(host)) and \(middlePixel(host, srgb: false))")
-            check(near(controlSRGB, [168, 72, 26], 2), "[read \(side)] a fixed sRGB #a8481a reads back as itself through the sRGB bitmap; read \(controlSRGB)")
-            let amberWant = hex(dark ? 0xf29a45 : 0xa8481a), espressoWant = hex(dark ? 0xd9b06a : 0x89662d)
             var got = middlePixel(host)
-            check(near(got, amberWant, 6), "[repaint \(side)] the first drawing is Amber \(amberWant), drew \(got)")
+            print("look diagnostic [\(side)]: Amber control \(amberControl), Espresso control \(espressoControl), accent view \(got)")
+            check(near(got, amberControl, 2), "[repaint \(side)] the first drawing is Amber (control \(amberControl)), drew \(got)")
             COSLook.set(.espresso); COSLook.refreshOpenWindows(); pump(1.0)
             got = middlePixel(host)
-            check(near(got, espressoWant, 6), "[repaint \(side)] after choosing Espresso the same view draws Espresso \(espressoWant), no rebuild; drew \(got)")
+            check(near(got, espressoControl, 2), "[repaint \(side)] after choosing Espresso the same view draws Espresso (control \(espressoControl)), no rebuild; drew \(got)")
             COSLook.set(.amber); COSLook.refreshOpenWindows(); pump(1.0)
             got = middlePixel(host)
-            check(near(got, amberWant, 6), "[repaint \(side)] and back to Amber \(amberWant); drew \(got)")
+            check(near(got, amberControl, 2), "[repaint \(side)] and back to Amber (control \(amberControl)); drew \(got)")
             check(window.appearance?.name == appearance, "[repaint \(side)] the window keeps its own appearance (nil stays nil) after the refresh")
             window.contentView = nil
             window.close()
