@@ -414,7 +414,7 @@ need("static let onGold" in views and "espresso: (NSColor(red: 0.12, green: 0.09
 pet = (root / "Sources/SessionPet.swift").read_text()
 need("COSPalette.gold" not in pet.replace("COSPalette.espressoGold", ""), "[pets] the session pet keeps the fixed espresso gold")
 usage = (root / "Sources/SessionUsageView.swift").read_text()
-need("let amberLight = COSLook.current == .amber && colorScheme == .light" in usage
+need("@AppStorage(COSLook.defaultsKey) private var cosLookRaw" in usage and "let amberLight = COSLook.parse(cosLookRaw) == .amber && colorScheme == .light" in usage
      and re.search(r"COSPalette\.gold\.opacity\(amberLight \? min\(0\.\d+, 0\.12 \+ 0\.82 \* level\) : 0\.12 \+ 0\.82 \* level\)", usage)
      and ".foregroundStyle(amberLight ? COSPalette.ink : (colorScheme == .light || level > 0.65 ? COSPalette.onGold : Color.primary))" in usage,
      "[contrast] the usage calendar in Amber light keeps ink and caps the fill (the cap is held to 4.5:1 below); Espresso and Amber dark as before")
@@ -435,6 +435,11 @@ if all((cap_m, gold_m, page_m, ink_m)):
     hi, lo = sorted((_lum(cell), _lum(ink)), reverse=True)
     ratio = (hi + 0.05) / (lo + 0.05)
     need(ratio >= 4.5, f"[contrast] ink on the strongest Amber light calendar cell (#{gold_m.group(1)} at {a} over #{page_m.group(1)}) is {ratio:.2f}:1, under 4.5:1")
+need(".tint(COSPalette.gold)\n            .modifier(COSLookRebuild())" in brand and "@AppStorage(COSLook.defaultsKey) private var lookRaw" in brand
+     and "content.id(COSLook.parse(lookRaw))" in brand, "[repaint] every themed window takes the look as its identity, so a switch redraws it")
+need("window.appearance" not in views[views.index("@MainActor static func refreshOpenWindows() {"):views.index("/// A palette colour: Amber's light")],
+     "[repaint] the refresh never touches a window's appearance")
+need(not re.search(r"COSLook\.current", usage), "[repaint] the usage calendar reads the observed look, never COSLook.current in its body")
 need(views.count('hubRow("HUB-LK")') == 1 and "COSLook.set($0); COSLook.refreshOpenWindows()" in views, "[settings] one Look row, which sets and repaints")
 
 if fails:

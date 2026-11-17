@@ -1601,5 +1601,16 @@ extension View {
             // 0.5.253: a Label anywhere in the window has its icon in the middle of its words, not by the first line.
             .labelStyle(COSLabelStyle())
             .tint(COSPalette.gold)
+            .modifier(COSLookRebuild())
     }
+}
+
+/// 0.5.402: a look change redraws every themed window. The palette colours are fixed SwiftUI colours over dynamic NSColors, and
+/// SwiftUI resolves them again only when its environment changes; a look change is not one (a scratch repro on 2026-11-17: an
+/// unchanged appearance left the view stale, a look-keyed identity redrew it). So the themed content takes the look as its
+/// identity: on a switch it is built again with the new colours. What a window owns above its theme (the page shown, Settings
+/// open) is kept; the content's own scroll and transient state start fresh, once, when the look is switched.
+private struct COSLookRebuild: ViewModifier {
+    @AppStorage(COSLook.defaultsKey) private var lookRaw = ""
+    func body(content: Content) -> some View { content.id(COSLook.parse(lookRaw)) }
 }

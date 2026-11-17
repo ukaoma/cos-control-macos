@@ -1650,6 +1650,8 @@ struct SessionUsageCalendar: View {
     let onPick: (String) -> Void
     @State private var gridWidth: CGFloat = 0
     @Environment(\.colorScheme) private var colorScheme
+    /// 0.5.402 (Q1 2026-11-17): the look, observed, so a switch redraws the cells with the right figure colour and cap.
+    @AppStorage(COSLook.defaultsKey) private var cosLookRaw = ""
     private static let names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
     private static let marginWidth: CGFloat = 150
 
@@ -1715,7 +1717,7 @@ struct SessionUsageCalendar: View {
             Button { onPick(day.id) } label: {
                 // 0.5.402 (Q1 and the lead, 2026-11-17): in Amber light the figures stay ink and the fill stops at 0.76, so ink
                 // holds 4.5:1 on every cell over the page or the rail. Espresso and Amber dark draw as before.
-                let amberLight = COSLook.current == .amber && colorScheme == .light
+                let amberLight = COSLook.parse(cosLookRaw) == .amber && colorScheme == .light
                 RoundedRectangle(cornerRadius: 3).fill(COSPalette.gold.opacity(amberLight ? min(0.76, 0.12 + 0.82 * level) : 0.12 + 0.82 * level))
                     .overlay {
                         if numbers {

@@ -42,13 +42,18 @@ import SwiftUI
         return [c.redComponent, c.greenComponent, c.blueComponent].map { Int(($0 * 255).rounded()) }
     }
 
-    /// A fixed sRGB colour drawn in this window and read back the same way as the view under test (lead 2026-11-17 07:2x).
+    /// A plain AppKit swatch: a fixed sRGB colour filled by NSView.draw, with no SwiftUI and no theme (lead 2026-11-17 07:41).
+    final class Swatch: NSView {
+        let color: NSColor
+        init(_ color: NSColor) { self.color = color; super.init(frame: NSRect(x: 0, y: 0, width: 40, height: 40)) }
+        required init?(coder: NSCoder) { nil }
+        override func draw(_ dirtyRect: NSRect) { color.setFill(); bounds.fill() }
+    }
+    /// The swatch drawn in this window and read back the same way as the view under test.
     static func control(_ value: UInt32, in window: NSWindow) -> [Int] {
         let c = hex(value)
-        let view = NSHostingView(rootView: Rectangle().fill(Color(nsColor: NSColor(srgbRed: CGFloat(c[0]) / 255, green: CGFloat(c[1]) / 255, blue: CGFloat(c[2]) / 255, alpha: 1)))
-            .frame(width: 40, height: 40).cosControlTheme())
+        let view = Swatch(NSColor(srgbRed: CGFloat(c[0]) / 255, green: CGFloat(c[1]) / 255, blue: CGFloat(c[2]) / 255, alpha: 1))
         window.contentView = view
-        view.frame = NSRect(x: 0, y: 0, width: 40, height: 40)
         pump(0.6)
         let read = middlePixel(view)
         window.contentView = nil

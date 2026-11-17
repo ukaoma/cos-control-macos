@@ -25,14 +25,11 @@ enum COSLook: String, CaseIterable, Sendable {
         NotificationCenter.default.post(name: didChange, object: nil)
     }
     var title: String { self == .amber ? "Amber" : "Espresso" }
-    /// Every open window draws again with the new look: the window backing is set again, and each window's appearance is
-    /// set to its own current appearance and back, which makes AppKit and SwiftUI resolve their dynamic colours again.
+    /// The AppKit side of a switch: each opaque window's backing colour is set again and every window draws again. The SwiftUI
+    /// content is rebuilt by cosControlTheme's look-keyed identity (COSLookRebuild, COSBrand.swift); setting a window to the
+    /// appearance it already has does not redraw it (scratch repro, 2026-11-17), so this never touches appearance.
     @MainActor static func refreshOpenWindows() {
         for window in NSApp.windows {
-            let saved = window.appearance
-            let dark = window.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-            window.appearance = saved
             if window.isOpaque, let background = window.backgroundColor { window.backgroundColor = background }
             window.contentView?.needsDisplay = true
             window.viewsNeedDisplay = true
