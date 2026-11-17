@@ -2206,6 +2206,30 @@ final class PlanRulerStore: ObservableObject {
     }
 }
 
+/// Plan-only provider ink: Claude CLI and Desktop share orange in either look. Usage chart series stay independent.
+/// Light #b45f26 (4.56:1 on the white card, the lead 12:1x: 4.5:1 or better), dark #e2925c; the same on Control Web 7.0.55.
+enum PlanRulerStyle {
+    static func isClaude(_ provider: String) -> Bool { provider == "claude" || provider == "claude_desktop" }
+    static let claudeOrange = Color(nsColor: COSLook.color(
+        amber: (COSLook.hex(0xb45f26), COSLook.hex(0xe2925c)),
+        espresso: (COSLook.hex(0xb45f26), COSLook.hex(0xe2925c))))
+    static func color(_ provider: String) -> Color {
+        switch provider {
+        case "claude", "claude_desktop": return claudeOrange
+        case "codex": return Color(red: 0.02, green: 0.59, blue: 0.62)
+        default: return Color.primary.opacity(0.72)
+        }
+    }
+    /// Older Claude keeps its orange at 55%. Limits retain 402's opaque native danger fill (lead scope).
+    /// Other providers retain 402's exact state colours.
+    static func fillOpacity(_ line: PlanLine) -> Double { isClaude(line.provider) && line.state == "older" ? 0.55 : 1 }
+    static func fill(_ line: PlanLine, color: Color) -> Color {
+        if line.state == "limit" { return COSPalette.danger }
+        if line.state == "older" && !isClaude(line.provider) { return COSPalette.subtle }
+        return color.opacity(fillOpacity(line))
+    }
+}
+
 struct PlanRulerView: View {
     @ObservedObject var plan: PlanRulerStore
     var narrow = false
@@ -2221,13 +2245,7 @@ struct PlanRulerView: View {
         .overlay(RoundedRectangle(cornerRadius: 9).stroke(COSPalette.line, lineWidth: 1))
     }
 
-    private static func color(_ provider: String) -> Color {
-        switch provider {
-        case "claude": return COSPalette.gold
-        case "codex": return Color(red: 0.02, green: 0.59, blue: 0.62)
-        default: return Color.primary.opacity(0.72)
-        }
-    }
+    private static func color(_ provider: String) -> Color { PlanRulerStyle.color(provider) }
     private func wordsColor(_ line: PlanLine) -> Color {
         switch line.state {
         case "failed", "not_read", "limit": return COSPalette.danger
@@ -2338,7 +2356,7 @@ struct PlanRulerBar: View {
             let w = g.size.width, used = CGFloat(max(0, min(100, line.usedPct ?? 0))) / 100
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.primary.opacity(0.12)).frame(height: 6)
-                Capsule().fill(line.state == "limit" ? COSPalette.danger : line.state == "older" ? COSPalette.subtle : color).frame(width: w * used, height: 6)
+                Capsule().fill(PlanRulerStyle.fill(line, color: color)).frame(width: w * used, height: 6)
                 if let gone = line.gonePct {
                     Rectangle().fill(Color.primary).frame(width: 2, height: 12).offset(x: max(0, w * CGFloat(gone) / 100 - 1))
                 }
