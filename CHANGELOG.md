@@ -1,3 +1,12 @@
+## 0.5.402 (build 456): Amber look by default; faster typing in a long COS chat
+
+- Amber is the default look, with a switch back to Espresso in Settings, General, App, Look. The choice is kept only in this app's own settings (cos.look), survives updates, and is never sent, logged or counted.
+- Amber's colours are COS Control Web's amber values in light and dark. Ten Activity colours with no web equivalent use role mappings. Espresso is exactly 0.5.401's palette.
+- Words on a gold fill use a matching on-gold colour (white on Amber's light accent). The rail mark takes the amber mark colour.
+- Unchanged in both looks: the session pet's colours, the menu bar icon, the build-up animation, Drop it bubbles, the Memories pane, and the section, provider, chart and status colours.
+- Typing in the COS chat is faster again: the message box is its own view, so a keystroke redraws only the box, and the thread is its own view, so the window's periodic refresh no longer redraws every card. Card headings reach the thread as values, so session names still arrive.
+- Correction to 0.5.401's notes: its pin bullet said the 7.0.52 web-control manifest was unchanged from 7.0.51. It changed (c74663da to 9a584dbc); only the web-signer manifest (0a96ee1e) was unchanged.
+
 ## 0.5.401 (build 455): Open result opens the session; faster typing in the COS chat
 
 Matched with server 7.0.52 (installed first, 2026-11-16). Roll back as a pair.
