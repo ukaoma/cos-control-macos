@@ -1713,11 +1713,14 @@ struct SessionUsageCalendar: View {
             // Square root, so one huge day does not wash out every ordinary one.
             let level = top > 0 ? (value(summary) / top).squareRoot() : 0
             Button { onPick(day.id) } label: {
-                RoundedRectangle(cornerRadius: 3).fill(COSPalette.gold.opacity(0.12 + 0.82 * level))
+                // 0.5.402 (Q1 and the lead, 2026-11-17): in Amber light the figures stay ink and the fill stops at 0.76, so ink
+                // holds 4.5:1 on every cell over the page or the rail. Espresso and Amber dark draw as before.
+                let amberLight = COSLook.current == .amber && colorScheme == .light
+                RoundedRectangle(cornerRadius: 3).fill(COSPalette.gold.opacity(amberLight ? min(0.76, 0.12 + 0.82 * level) : 0.12 + 0.82 * level))
                     .overlay {
                         if numbers {
                             Text(cellFigure(summary)).font(COSType.body(11)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
-                                .foregroundStyle(level > 0.65 ? COSPalette.onGold : (colorScheme == .light ? COSPalette.ink : Color.primary))
+                                .foregroundStyle(amberLight ? COSPalette.ink : (colorScheme == .light || level > 0.65 ? COSPalette.onGold : Color.primary))
                         }
                     }
                     .overlay {

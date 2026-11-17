@@ -413,6 +413,11 @@ need("static let onGold" in views and "espresso: (NSColor(red: 0.12, green: 0.09
      "[espresso] onGold is the old fixed ink in Espresso")
 pet = (root / "Sources/SessionPet.swift").read_text()
 need("COSPalette.gold" not in pet.replace("COSPalette.espressoGold", ""), "[pets] the session pet keeps the fixed espresso gold")
+usage = (root / "Sources/SessionUsageView.swift").read_text()
+need("let amberLight = COSLook.current == .amber && colorScheme == .light" in usage
+     and "COSPalette.gold.opacity(amberLight ? min(0.76, 0.12 + 0.82 * level) : 0.12 + 0.82 * level)" in usage
+     and ".foregroundStyle(amberLight ? COSPalette.ink : (colorScheme == .light || level > 0.65 ? COSPalette.onGold : Color.primary))" in usage,
+     "[contrast] the usage calendar in Amber light keeps ink and caps the fill at 0.76 (4.5:1 on page and rail); Espresso and Amber dark as before")
 need(views.count('hubRow("HUB-LK")') == 1 and "COSLook.set($0); COSLook.refreshOpenWindows()" in views, "[settings] one Look row, which sets and repaints")
 
 if fails:

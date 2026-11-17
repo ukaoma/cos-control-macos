@@ -21,4 +21,4 @@ OUT="$(env "${RUN_ENV[@]}" "$DIR/look-checks")" || { print -r -- "$OUT"; exit 1;
 print -r -- "$OUT"
 [[ "$OUT" == *"PASS: look checks complete" ]] || { print -u2 "the look checks did not finish"; exit 1; }
 COUNT="${${OUT##*look checks: }%% passed*}"
-(( COUNT >= 60 )) || { print -u2 "look checks ran only $COUNT (expected at least 60)"; exit 1; }
+(( COUNT >= 64 )) || { print -u2 "look checks ran only $COUNT (expected at least 64)"; exit 1; }

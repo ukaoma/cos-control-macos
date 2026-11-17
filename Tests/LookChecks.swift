@@ -81,24 +81,29 @@ import SwiftUI
             }
         }
 
-        // The repaint: a drawn view takes the new look after the Settings row's set and refresh, with no rebuild.
+        // The repaint: a drawn view takes the new look after the Settings row's set and refresh, with no rebuild. A window that
+        // follows the system (nil appearance, as his windows do) is drawn too, and keeps following it after the refresh.
         COSLook.set(.amber)
-        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+        for appearance in [NSAppearance.Name.aqua, .darkAqua, nil] {
             let host = NSHostingView(rootView: Rectangle().fill(TodayInk.accent).frame(width: 40, height: 40).cosControlTheme())
             let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 40, height: 40), styleMask: [.borderless], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
-            window.appearance = NSAppearance(named: appearance)
+            window.appearance = appearance.flatMap { NSAppearance(named: $0) }
             window.contentView = host
             host.frame = NSRect(x: 0, y: 0, width: 40, height: 40)
-            pump()
-            let side = appearance == .darkAqua ? "dark" : "light"
-            let amberWant = hex(appearance == .darkAqua ? 0xf29a45 : 0xa8481a), espressoWant = hex(appearance == .darkAqua ? 0xd9b06a : 0x89662d)
-            check(near(middlePixel(host), amberWant, 6), "[repaint \(side)] the first drawing is Amber")
-            COSLook.set(.espresso); COSLook.refreshOpenWindows(); pump()
-            check(near(middlePixel(host), espressoWant, 6), "[repaint \(side)] after choosing Espresso the same view draws Espresso, no rebuild")
-            COSLook.set(.amber); COSLook.refreshOpenWindows(); pump()
-            check(near(middlePixel(host), amberWant, 6), "[repaint \(side)] and back to Amber")
-            check(window.appearance?.name == appearance, "[repaint \(side)] the window keeps its own appearance after the refresh")
+            pump(1.0)
+            let dark = window.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let side = (appearance == nil ? "system " : "") + (dark ? "dark" : "light")
+            let amberWant = hex(dark ? 0xf29a45 : 0xa8481a), espressoWant = hex(dark ? 0xd9b06a : 0x89662d)
+            var got = middlePixel(host)
+            check(near(got, amberWant, 6), "[repaint \(side)] the first drawing is Amber \(amberWant), drew \(got)")
+            COSLook.set(.espresso); COSLook.refreshOpenWindows(); pump(1.0)
+            got = middlePixel(host)
+            check(near(got, espressoWant, 6), "[repaint \(side)] after choosing Espresso the same view draws Espresso \(espressoWant), no rebuild; drew \(got)")
+            COSLook.set(.amber); COSLook.refreshOpenWindows(); pump(1.0)
+            got = middlePixel(host)
+            check(near(got, amberWant, 6), "[repaint \(side)] and back to Amber \(amberWant); drew \(got)")
+            check(window.appearance?.name == appearance, "[repaint \(side)] the window keeps its own appearance (nil stays nil) after the refresh")
             window.contentView = nil
             window.close()
         }
