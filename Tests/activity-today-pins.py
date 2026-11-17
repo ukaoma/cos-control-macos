@@ -191,7 +191,13 @@ need('if let health, health.status == 200 {' in helper, "[capability] only a 200
 pulse = body(today, "struct TodayPulse: View {", "\n}\n")
 need("@Environment(\\.accessibilityReduceMotion)" in pulse and ".onChange(of: reduceMotion)" in pulse and "animate(!reduceMotion)" in pulse,
      "[reduce motion] no pulse under Reduce Motion, followed live")
-need("if row.working { TodayPulse() }" in today, "[reduce motion] only working rows pulse")
+# 0.5.402 (the lead's 7 px condition): the rows keep the working pulse; only the rail carries the molecule.
+need("if row.working { TodayPulse() }" in today and "COSMoleculeStatusMark()" not in today, "[reduce motion] only working rows pulse; the molecule is the rail's alone")
+# 0.5.402, the lead's ruling 09:10 (parity with the web): the rail mark plays whenever its window is visible, so no app-active
+# or scene-phase fact reaches it, from the window or inside the mark.
+core_src = strip((root / "Sources/COSMoleculeCore.swift").read_text()); mark_src = strip((root / "Sources/COSMoleculeMark.swift").read_text())
+need("scenePhase" not in win and "isApplicationActive" not in win and "isApplicationActive" not in core_src and "scenePhase" not in mark_src
+     and "isVisible: today.windowVisible," in win, "[molecule parity] no app-active gate on the rail mark; the window's visibility decides")
 
 # Rail on every tab (D1), with ⌘0 Today, ⌘1 to ⌘9 tabs, ⌘K the Ask box, Settings in both rails.
 frame = body(today, "    var todayFrameView: some View {", "\n    func todayResetExpansions()")
