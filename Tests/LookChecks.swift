@@ -103,6 +103,21 @@ import Vision
     static func textFields(in view: NSView) -> [NSTextField] {
         ((view as? NSTextField).flatMap { $0.isEditable ? [$0] : nil } ?? []) + view.subviews.flatMap { textFields(in: $0) }
     }
+    /// Text read off a drawing, each with its box in the whole drawing's normalized, bottom-origin coordinates. `region` limits
+    /// the read to a band of the drawing: a 3200 pt page is scaled down too far for an 11 pt line to read whole (run 11).
+    struct Read { let text: String; let box: CGRect }
+    static func ocr(_ rep: NSBitmapImageRep, region: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) -> [Read] {
+        guard let image = rep.cgImage else { return [] }
+        let request = VNRecognizeTextRequest(); request.recognitionLevel = .accurate; request.usesLanguageCorrection = false
+        request.regionOfInterest = region
+        try? VNImageRequestHandler(cgImage: image).perform([request])
+        return (request.results ?? []).compactMap { o in
+            guard let text = o.topCandidates(1).first?.string else { return nil }
+            let b = o.boundingBox
+            return Read(text: text, box: CGRect(x: region.minX + b.minX * region.width, y: region.minY + b.minY * region.height,
+                                                width: b.width * region.width, height: b.height * region.height))
+        }
+    }
     static func snapshot(_ host: NSView) -> NSBitmapImageRep {
         host.layoutSubtreeIfNeeded(); host.displayIfNeeded()
         let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
