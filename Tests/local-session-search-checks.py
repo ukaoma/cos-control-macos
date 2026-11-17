@@ -12,7 +12,7 @@ server is asked, nothing is opened. What it holds (0.5.361, QA items 3 and 14):
   - the words reach the helper only on stdin, a too-short query is refused, and a query that is `--local` is not a flag.
 Each check names its behaviour.
 """
-import json, os, pathlib, shutil, subprocess, sys, tempfile, time, uuid
+import json, os, pathlib, shutil, socket, subprocess, sys, tempfile, time, uuid
 
 helper = str(pathlib.Path(sys.argv[1]).resolve())
 home = pathlib.Path(tempfile.mkdtemp(prefix="cos-local-search-", dir="/tmp"))
@@ -42,8 +42,16 @@ def make_transcript(cli_id, project, words):
     (folder / f"{cli_id}.jsonl").write_text(json.dumps(line) + "\n")
 
 
+# 0.5.402 (the counted suite's port watcher, 16:43:30): the server-path case below said "no server here", but with no
+# COS_CONTROL_TEST_API_PORT the helper tried the default port, the live COS server on this Mac. Every case now names a
+# loopback port with nothing listening, so the server path fails here and the local fallback answers, as intended.
+_probe = socket.socket(); _probe.bind(("127.0.0.1", 0)); DEAD_PORT = _probe.getsockname()[1]; _probe.close()
+assert DEAD_PORT not in (3141, 3143, 3144), "the dead port is never a live COS port"
+
+
 def run(args, stdin="", wait=60):
-    env = dict(os.environ, COS_CONTROL_TEST_HOME=str(home), CFFIXED_USER_HOME=str(decoy), HOME=str(decoy))
+    env = dict(os.environ, COS_CONTROL_TEST_HOME=str(home), CFFIXED_USER_HOME=str(decoy), HOME=str(decoy),
+               COS_CONTROL_TEST_API_PORT=str(DEAD_PORT))
     started = time.time()
     result = subprocess.run([helper] + args, input=stdin.encode(), capture_output=True, env=env, timeout=wait)
     try:
