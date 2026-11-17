@@ -26,5 +26,7 @@ enum COSPalette {
 enum COSLook: String {
     case amber, espresso
     static let defaultsKey = "cos.look"
+    static let appliedKey = "cos.look.applied"
+    static var current: COSLook { .amber }
     static func parse(_ raw: String?) -> COSLook { raw == COSLook.espresso.rawValue ? .espresso : .amber }
 }

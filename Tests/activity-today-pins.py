@@ -440,8 +440,19 @@ need(".tint(COSPalette.gold)\n            .modifier(COSLookRebuild())" in brand 
 need("window.appearance" not in views[views.index("@MainActor static func refreshOpenWindows() {"):views.index("/// A palette colour: Amber's light")],
      "[repaint] the refresh never touches a window's appearance")
 need(not re.search(r"COSLook\.current", usage), "[repaint] the usage calendar reads the observed look, never COSLook.current in its body")
-need(views.count('hubRow("HUB-LK")') == 1 and "set: { COSLook.set($0) }" in views and "let line = COSLook.pendingLine" in views,
-     "[settings] one Look row: the tap saves the choice and says it applies when he leaves Settings")
+need(views.count('hubRow("HUB-LK")') == 1 and 'COSDropdown(hubLabel("HUB-LK"), selection: Binding(get: { COSLook.parse(cosLookRaw) }, set: { COSLook.set($0) }),' in views
+     and "COSLookHelperLine(chosenRaw: cosLookRaw, trailing: true).frame(width: 200, alignment: .trailing)" in views,
+     "[settings] one hub Look row: the tap saves the choice and the line under it says it applies when he leaves Settings")
+classic_look = views[views.index('Toggle("Work runs from Today", isOn: $todayWorkRuns)'):views.index("MeetingSuggestSettings(store: MeetingDetectorStore.shared")]
+need("if hub != nil {" in classic_look and "COSLookHelperLine(chosenRaw: cosLookRaw)" in classic_look
+     and 'COSDropdown("Look", selection: Binding(get: { COSLook.parse(cosLookRaw) }, set: { COSLook.set($0) }),' in classic_look,
+     "[settings] classic Settings in Activity has the same Look row: saved at the tap, the same line, drawn when he leaves Settings")
+look_line = views[views.index("struct COSLookHelperLine: View {"):views.index("enum COSLook: String, CaseIterable, Sendable {")]
+need("ForEach(COSLook.helperLines, id: \\.self) { Text($0).hidden() }" in look_line and ".fixedSize(horizontal: false, vertical: true)" in look_line,
+     "[row height] the Look line is always drawn at its tallest wording's height, so the tap moves nothing below it")
+look_set = look_enum[look_enum.index("    static func set(_ look: COSLook) {"):look_enum.index("    @MainActor static func applyChosen() {")]
+need("appliedKey" not in look_set and "refreshOpenWindows" not in look_set,
+     "[option B] the tap never writes the drawn look or redraws a window, so nothing in Settings is rebuilt by it")
 need('static let appliedKey = "cos.look.applied"' in look_enum and "private static let applyAtLaunch: Void" in look_enum
      and "static var current: COSLook { _ = applyAtLaunch; return parse(UserDefaults.standard.string(forKey: appliedKey)) }" in look_enum,
      "[option B] the windows draw the applied look, set from the choice once per launch")

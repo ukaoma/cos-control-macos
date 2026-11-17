@@ -75,9 +75,133 @@ import SwiftUI
         return nil
     }
 
+    // MARK: The real Settings page (lead 2026-11-17 08:2x, after Codex's source read)
+
+    /// A model that never reaches a server: the helper is /usr/bin/false, so every load fails at once.
+    static func offlineModel() -> ControllerModel {
+        ControllerModel(startBackgroundWork: false, helper: HelperClient(executableOverride: URL(fileURLWithPath: "/usr/bin/false")))
+    }
+    /// The Settings page as Activity draws it (the hub fixture, themed as the window is), in an off-screen window.
+    static func page(_ panel: ControlPanel, width: CGFloat, height: CGFloat) -> (NSWindow, NSHostingView<AnyView>) {
+        let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: width, height: height), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: AnyView(panel.frame(width: width, height: height).cosControlTheme()))
+        window.contentView = host
+        host.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        pump(2.0)
+        return (window, host)
+    }
+    static func allScrollViews(in view: NSView) -> [NSScrollView] {
+        ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap { allScrollViews(in: $0) }
+    }
+    /// The page's own scroll view: the widest one whose content is taller than what it shows.
+    static func pageScroll(_ host: NSView) -> NSScrollView? {
+        allScrollViews(in: host).filter { ($0.documentView?.frame.height ?? 0) > $0.contentView.bounds.height + 1 }.max { $0.frame.width < $1.frame.width }
+    }
+    /// Every editable text field under a view (SwiftUI's TextField on the Mac is one).
+    static func textFields(in view: NSView) -> [NSTextField] {
+        ((view as? NSTextField).flatMap { $0.isEditable ? [$0] : nil } ?? []) + view.subviews.flatMap { textFields(in: $0) }
+    }
+    /// The accessibility element whose label starts with a prefix (the hub's sidebar labels each category "General, <status>").
+    static func axFind(_ root: Any, _ prefix: String, _ depth: Int = 0) -> NSAccessibilityProtocol? {
+        guard depth < 60, let element = root as? NSAccessibilityProtocol else { return nil }
+        if let label = element.accessibilityLabel?(), label.hasPrefix(prefix) { return element }
+        for child in element.accessibilityChildren?() ?? [] { if let hit = axFind(child, prefix, depth + 1) { return hit } }
+        return nil
+    }
+    static func snapshot(_ host: NSView) -> NSBitmapImageRep {
+        host.layoutSubtreeIfNeeded(); host.displayIfNeeded()
+        let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+        host.cacheDisplay(in: host.bounds, to: rep)
+        return rep
+    }
+    /// The pixel rows that differ between two drawings of the same view, top first, in points from the top.
+    static func changedRows(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep, height: CGFloat) -> [Double] {
+        guard a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh, a.bytesPerRow == b.bytesPerRow,
+              let pa = a.bitmapData, let pb = b.bitmapData else { return [-1] }
+        let scale = Double(a.pixelsHigh) / Double(height), width = a.pixelsWide * a.bitsPerPixel / 8
+        return (0..<a.pixelsHigh).filter { memcmp(pa + $0 * a.bytesPerRow, pb + $0 * b.bytesPerRow, width) != 0 }.map { Double($0) / scale }
+    }
+
+    /// The tap on the real Settings pages: a task folder typed and not saved survives a trip through General and a look tap; the
+    /// Look row keeps its height (only the row's own pixels change, and the page keeps its offset) at a narrow and a wide window,
+    /// in the hub and in classic Settings. Run first by Tests/run-look.sh, so a kill here names these checks.
+    static func hubChecks() {
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: COSLook.defaultsKey); defaults.removeObject(forKey: COSLook.appliedKey)
+        defaults.set(false, forKey: SettingsHub.classicKey)
+        defaults.removeObject(forKey: SettingsHub.lastCategoryKey)
+
+        // The typed draft (lead 08:2x): Work, edit a task folder without Save, General, tap the other look, back to Work.
+        do {
+            let model = offlineModel()
+            model.domainOptions = ["quilt", "personal"].compactMap { DomainOption(.object(["name": .string($0)])) }
+            var status = model.status; status.tasksGate = "fixture"; model.status = status
+            let (window, host) = page(ControlPanel.hubFixture(model: model, category: .work), width: 1280, height: 1600)
+            let field = textFields(in: host).first { $0.stringValue == "quilt" }
+            check(field != nil, "[draft] the Work page draws the task folders as fields: \(textFields(in: host).map(\.stringValue))")
+            if let field {
+                check(window.makeFirstResponder(field), "[draft] the task folder field takes focus")
+                pump(0.2)
+                (field.currentEditor() as? NSTextView)?.insertText("-unsaved", replacementRange: NSRange(location: 5, length: 0))
+                pump(0.4)
+                window.makeFirstResponder(nil); pump(0.4)
+            }
+            check(textFields(in: host).contains { $0.stringValue == "quilt-unsaved" } && model.domainOptions.map(\.name) == ["quilt", "personal"],
+                  "[draft] the edit is typed and not saved: \(textFields(in: host).map(\.stringValue))")
+            let general = axFind(host, SettingsHubCategory.general.title + ",")
+            general?.accessibilityPerformPress?(); pump(1.2)
+            check(general != nil && !textFields(in: host).contains { $0.stringValue == "quilt-unsaved" }, "[draft] General is open and the Work fields are gone")
+            COSLook.set(.espresso); pump(1.0)
+            check(COSLook.chosen == .espresso && COSLook.current == .amber, "[draft] the tap on General saved Espresso; the window still draws Amber")
+            let work = axFind(host, SettingsHubCategory.work.title + ",")
+            work?.accessibilityPerformPress?(); pump(1.2)
+            check(work != nil && textFields(in: host).contains { $0.stringValue == "quilt-unsaved" },
+                  "[draft] back on Work after the tap, the unsaved task folder edit is still there: \(textFields(in: host).map(\.stringValue))")
+            COSLook.set(.amber); COSLook.applyChosen()
+            window.contentView = nil; window.close()
+        }
+
+        // The row's height (lead 08:2x): the tap redraws only the Look row's own pixels, and the page keeps its offset.
+        for (route, classic) in [("hub", false), ("classic", true)] {
+            for (size, width) in [("narrow", CGFloat(800)), ("wide", CGFloat(1280))] {
+                defaults.removeObject(forKey: COSLook.defaultsKey); defaults.removeObject(forKey: COSLook.appliedKey)
+                defaults.set(classic, forKey: SettingsHub.classicKey)
+                let height: CGFloat = classic ? 3200 : 640
+                let (window, host) = page(ControlPanel.hubFixture(model: offlineModel(), category: .general), width: width, height: height)
+                let scroll = classic ? nil : pageScroll(host)
+                if let scroll { scroll.contentView.scroll(to: NSPoint(x: 0, y: 40)); scroll.reflectScrolledClipView(scroll.contentView); pump(0.4) }
+                let offset = scroll?.contentView.bounds.origin.y
+                let before = snapshot(host)
+                COSLook.set(.espresso); pump(1.0)
+                let after = snapshot(host)
+                let rows = changedRows(before, after, height: height)
+                let band = (rows.last ?? 0) - (rows.first ?? 0)
+                check(!rows.isEmpty && band <= 64,
+                      "[row \(route) \(size)] the tap redraws only the Look row (its pick and its line): changed rows \(rows.first ?? -1) to \(rows.last ?? -1) pt, \(band) pt tall")
+                if !classic {
+                    check(scroll != nil && offset == 40 && scroll?.contentView.bounds.origin.y == offset,
+                          "[row \(route) \(size)] the page keeps its scroll offset after the tap: \(offset ?? -1) then \(scroll?.contentView.bounds.origin.y ?? -1)")
+                }
+                COSLook.set(.amber); pump(1.0)
+                check(changedRows(before, snapshot(host), height: height).isEmpty, "[row \(route) \(size)] choosing Amber again draws the page exactly as before")
+                window.contentView = nil; window.close()
+            }
+        }
+        defaults.removeObject(forKey: SettingsHub.classicKey); defaults.removeObject(forKey: SettingsHub.lastCategoryKey)
+        defaults.removeObject(forKey: COSLook.defaultsKey); defaults.removeObject(forKey: COSLook.appliedKey)
+    }
+
     static func main() async {
         NSApplication.shared.setActivationPolicy(.prohibited)
         let defaults = UserDefaults.standard
+        // First run (Tests/run-look.sh): the real Settings pages.
+        if CommandLine.arguments.contains("--hub") {
+            hubChecks()
+            print("look hub checks: \(passed) passed")
+            print("PASS: look hub checks complete")
+            return
+        }
         // Second run (Tests/run-look.sh): a choice left waiting at quit is drawn at the next launch, before anything else reads it.
         if CommandLine.arguments.contains("--launch") {
             defaults.set("espresso", forKey: COSLook.defaultsKey); defaults.set("amber", forKey: COSLook.appliedKey)

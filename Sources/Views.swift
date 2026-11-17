@@ -9,6 +9,25 @@ private func adaptiveNSColor(light: NSColor, dark: NSColor) -> NSColor {
     }
 }
 
+/// Option B's line under the Look choice, in the hub (HUB-LK) and in classic Settings. Always drawn, at the height of its
+/// longest wording, so the tap never changes the row's height or moves anything below it (Codex 2026-11-17 08:25, lead 08:2x).
+struct COSLookHelperLine: View {
+    let chosenRaw: String
+    var trailing = false
+    var body: some View {
+        let line = COSLook.helperLine(chosen: COSLook.parse(chosenRaw), applied: COSLook.current)
+        ZStack(alignment: trailing ? .topTrailing : .topLeading) {
+            ForEach(COSLook.helperLines, id: \.self) { Text($0).hidden() }
+            Text(line)
+        }
+        .font(COSType.body(11)).foregroundStyle(COSPalette.subtle)
+        .multilineTextAlignment(trailing ? .trailing : .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(line)
+    }
+}
+
 /// 0.5.402 (Miles 2026-11-16 23:39): Amber is the default look, with a switch back to Espresso, the look through 0.5.401.
 /// The choice is kept only in this app's own defaults (key `cos.look`), so it survives updates. It is never sent anywhere,
 /// never logged and never counted. A missing or unknown value means Amber. Amber's values are Control Web's amber.css
@@ -41,8 +60,16 @@ enum COSLook: String, CaseIterable, Sendable {
         UserDefaults.standard.set(chosen.rawValue, forKey: appliedKey)
         refreshOpenWindows()
     }
+    /// The line under the Look choice, always drawn (lead 2026-11-17 08:2x): it names the picked look while one waits.
+    static func helperLine(chosen: COSLook, applied: COSLook) -> String {
+        chosen == applied ? "A new look applies when you leave Settings." : chosen.title + " applies when you leave Settings."
+    }
+    /// Every wording that line can take. The row reserves room for the tallest, so the tap never moves what is below it.
+    static var helperLines: [String] {
+        [helperLine(chosen: .amber, applied: .amber)] + allCases.map { helperLine(chosen: $0, applied: $0 == .amber ? .espresso : .amber) }
+    }
     /// The Look row's plain line while a choice waits for him to leave Settings.
-    static var pendingLine: String? { chosen == current ? nil : chosen.title + " applies when you leave Settings." }
+    static var pendingLine: String? { chosen == current ? nil : helperLine(chosen: chosen, applied: current) }
     var title: String { self == .amber ? "Amber" : "Espresso" }
     /// The AppKit side of a switch: each opaque window's backing colour is set again and every window draws again. The SwiftUI
     /// content is rebuilt by cosControlTheme's look-keyed identity (COSLookRebuild, COSBrand.swift); setting a window to the
@@ -3314,6 +3341,14 @@ struct ControlPanel: View {
                     .toggleStyle(COSSwitchStyle())
                     .help("Prep me and Ask start Work runs, up to 20 a day. Off: Ask files to the Work inbox.")
             }
+            // 0.5.402 (lead 2026-11-17 08:1x): the look in classic Settings, with the hub row's meaning and words. Activity only
+            // (hub set), where leaving Settings draws it; the menu-bar panel and the Settings window never show it.
+            if hub != nil {
+                COSDropdown("Look", selection: Binding(get: { COSLook.parse(cosLookRaw) }, set: { COSLook.set($0) }),
+                            options: COSLook.allCases.map { COSDropdownOption($0, $0.title) })
+                    .accessibilityIdentifier("settings-look")
+                COSLookHelperLine(chosenRaw: cosLookRaw)
+            }
             MeetingSuggestSettings(store: MeetingDetectorStore.shared, recording: model.macRecording)
             DisclosureGroup("Advanced") {
                 // 0.5.234: the Meetings clock. The server sends 24-hour times and
@@ -4328,9 +4363,8 @@ private extension ControlPanel {
                                     options: COSLook.allCases.map { COSDropdownOption($0, $0.title) }, showsLabel: false)
                             .frame(width: 200)
                         // Option B (lead 2026-11-17 08:1x): the tick moves at once; the window takes the look when he leaves Settings.
-                        if !cosLookRaw.isEmpty, let line = COSLook.pendingLine {
-                            Text(line).font(COSType.body(11)).foregroundStyle(COSPalette.subtle).fixedSize(horizontal: false, vertical: true)
-                        }
+                        // The line is always there at its tallest wording's height, so the tap moves nothing below (lead 08:2x).
+                        COSLookHelperLine(chosenRaw: cosLookRaw, trailing: true).frame(width: 200, alignment: .trailing)
                     }
                 }
             }

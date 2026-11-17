@@ -16,6 +16,13 @@ SOURCES=("$ROOT"/Sources/*.swift)
 SOURCES=("${(@)SOURCES:#*/COSControlApp.swift}")
 /usr/bin/python3 "$ROOT/Tests/kit-compile.py" "$ROOT/Tests/compile-guard.sh" "${SWIFTC[@]}" -parse-as-library "${SOURCES[@]}" "$ROOT/Tests/LookChecks.swift" \
   -framework SwiftUI -framework AppKit -framework ServiceManagement -framework Vision -o "$DIR/look-checks"
+# First the real Settings pages (the typed task folder, the Look row's height at two widths, hub and classic), so a kill there
+# names those checks.
+HUB="$(env "${RUN_ENV[@]}" "$DIR/look-checks" --hub)" || { print -r -- "$HUB"; exit 1; }
+print -r -- "$HUB"
+[[ "$HUB" == *"PASS: look hub checks complete" ]] || { print -u2 "the look hub checks did not finish"; exit 1; }
+HUBCOUNT="${${HUB##*look hub checks: }%% passed*}"
+(( HUBCOUNT >= 16 )) || { print -u2 "look hub checks ran only $HUBCOUNT (expected at least 16)"; exit 1; }
 # The last line must be the binary's own: an early exit 0 must never pass for a pass.
 OUT="$(env "${RUN_ENV[@]}" "$DIR/look-checks")" || { print -r -- "$OUT"; exit 1; }
 print -r -- "$OUT"
