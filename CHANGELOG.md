@@ -1,6 +1,6 @@
 ## 0.5.402 (build 456): Amber look by default; faster typing in a long COS chat
 
-Matched with server 7.0.53 (installed first, 2026-11-17). Roll back as a pair.
+Matched with server 7.0.54 (installed first). Roll back as a pair.
 
 - Amber is the default look, with a switch back to Espresso in Settings, General, App, Look, and in classic Settings under the Today switches. The choice is kept only in this app's own settings (cos.look), survives updates, and is never sent, logged or counted.
 - A new look is saved at the tap and takes effect when you leave Settings, by any way out (Back, Home, another section, closing the window, or quitting). The line under the choice always reads "A new look applies when you leave Settings." and names the picked look while one waits. It keeps the same height either way, so nothing below it moves; nothing you typed in Settings is lost, and the page stays where it was.
@@ -10,7 +10,8 @@ Matched with server 7.0.53 (installed first, 2026-11-17). Roll back as a pair.
 - Unchanged in both looks: the session pet's colours, the menu bar icon, the build-up animation, Drop it bubbles, the Memories pane, and the section, provider and status colours and the chart and meter category colours.
 - The usage calendar's day cells take the look's accent. In Amber light their figures stay ink and the fill stops at 0.76 opacity, so every cell keeps at least 4.5:1.
 - Typing in the COS chat is faster again: the message box is its own view, so a keystroke redraws only the box, and the thread is its own view, so the window's periodic refresh no longer redraws every card. Card headings reach the thread as values, so session names still arrive.
-- Pin server 7.0.53 from its frozen tarball: web-control manifest a479b8da and web-signer manifest 94faec4d, both changed from 7.0.52 (the approval page is still the same seven files). Every older row unchanged; 8 rows.
+- Pin server 7.0.53 from its frozen tarball: web-control manifest a479b8da and web-signer manifest 94faec4d, both changed from 7.0.52 (the approval page is still the same seven files).
+- Pin server 7.0.54 from its frozen tarball (sha256 18cd1145): web-control manifest df9af89d, changed from 7.0.53, and web-signer manifest 94faec4d, the same as 7.0.53. Every older row unchanged; 9 rows.
 - Correction to 0.5.401's notes: its pin bullet said the 7.0.52 web-control manifest was unchanged from 7.0.51. It changed (c74663da to 9a584dbc); only the web-signer manifest (0a96ee1e) was unchanged.
 
 ## 0.5.401 (build 455): Open result opens the session; faster typing in the COS chat
