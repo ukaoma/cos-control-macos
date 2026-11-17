@@ -374,11 +374,8 @@ import SwiftUI
                       planHeights["\(width) \(theme) wrap-reading"] == wrap, planHeights["\(width) \(theme) wrap-failed"] == wrap, wrap > four else {
                     fatalError("plan: \(width) \(theme) open, reading and failed heights differ for four or wrapped rows \(planHeights)")
                 }
-                // The colour states keep one open height, taller than three rows: the orange fixture rewrites the Claude rows' words
-                // (restate), so it is compared with itself, not with "four", whose longer words wrap at 760 (merge-3, 407 vs 379).
-                // The component's actual interior paint is checked separately.
-                guard Set(["orange-fresh", "orange-older", "orange-limit"].map({ planHeights["\(width) \(theme) \($0)"]! })).count == 1,
-                      planHeights["\(width) \(theme) orange-fresh"]! > open else {
+                // The colour states keep the four-row open height; the component's actual interior paint is checked separately.
+                guard ["orange-fresh", "orange-older", "orange-limit"].allSatisfy({ planHeights["\(width) \(theme) \($0)"] == four }) else {
                     fatalError("plan: \(width) \(theme) the Claude orange states changed the open height \(planHeights)")
                 }
             } }
