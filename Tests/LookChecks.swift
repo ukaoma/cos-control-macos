@@ -309,6 +309,36 @@ import Vision
             }
         }
 
+        // Plan-only Claude ink (403 proposal): both ids, in both looks and appearances. These are separate
+        // from SessionUsageChart.seriesColor: changing chart colours cannot satisfy these checks.
+        for look in COSLook.allCases {
+            COSLook.set(look); COSLook.applyChosen()
+            for provider in ["claude", "claude_desktop"] {
+                let ink = NSColor(PlanRulerStyle.color(provider))
+                check(near(rgb(ink, .aqua), [184, 98, 40], 1), "[plan \(look.rawValue) light] \(provider) orange")
+                check(near(rgb(ink, .darkAqua), [226, 146, 92], 1), "[plan \(look.rawValue) dark] \(provider) orange")
+                for state in ["fresh", "older", "limit", "reading", "not_read", "failed", "paused"] {
+                    let line = PlanLine(provider: provider, name: provider, state: state, usedPct: 48, gonePct: 17,
+                                        windowWords: "", short: "", shortLong: "", long: "Older reading: yesterday 10:50 PM.",
+                                        quiet: "", readAt: nil, estimate: nil)
+                    check(PlanRulerStyle.fillOpacity(line) == (state == "older" ? 0.55 : 1), "[plan] \(provider) \(state) opacity")
+                    if state == "limit" {
+                        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                            check(near(rgb(NSColor(PlanRulerStyle.fill(line, color: PlanRulerStyle.color(provider))), appearance),
+                                       rgb(NSColor(COSPalette.danger), appearance), 1), "[plan] \(provider) limit keeps native danger fill")
+                        }
+                    }
+                }
+            }
+            for provider in ["codex", "cursor"] {
+                for state in ["fresh", "older", "limit"] {
+                    let line = PlanLine(provider: provider, name: provider, state: state, usedPct: 48, gonePct: nil,
+                                        windowWords: "", short: "", shortLong: "", long: "", quiet: "", readAt: nil, estimate: nil)
+                    check(PlanRulerStyle.fillOpacity(line) == 1, "[plan] \(provider) \(state) unchanged")
+                }
+            }
+        }
+
         // The tap and leaving Settings, drawn. After the tap nothing is rebuilt (a typed draft and the page stay); after leaving,
         // the same view draws the new look. Each drawing is compared with a plain AppKit control read the same way. A window that
         // follows the system (nil appearance, as his windows do) is drawn too.

@@ -61,6 +61,21 @@ PLAN_REFRESH_BLOCK_MOVED = ("refresh: { Task {\n                    Task { await
                             "                    else if showingSessionUsage {\n")
 # (name, check over the texts, the file its mutation edits, old, new)
 PINS = [
+    ("plan chips and both rulers share the plan-only provider colour",
+     lambda t: once(t[VIEW], "private static func color(_ provider: String) -> Color { PlanRulerStyle.color(provider) }")
+               and once(t[VIEW], 'case "claude", "claude_desktop": return claudeOrange'),
+     VIEW, 'case "claude", "claude_desktop": return claudeOrange', 'case "claude": return claudeOrange'),
+    ("the ruler uses its state fill, not a chart series colour",
+     lambda t: once(t[VIEW], "Capsule().fill(PlanRulerStyle.fill(line, color: color)).frame(width: w * used, height: 6)"),
+     VIEW, "Capsule().fill(PlanRulerStyle.fill(line, color: color))", "Capsule().fill(color)"),
+    ("plan limits retain the native danger fill before the older-reading treatment",
+     lambda t: once(t[VIEW], 'if line.state == "limit" { return COSPalette.danger }')
+               and t[VIEW].index('if line.state == "limit" { return COSPalette.danger }') < t[VIEW].index('if line.state == "older" && !isClaude(line.provider)'),
+     VIEW, 'if line.state == "limit" { return COSPalette.danger }', 'if line.state == "limit" { return color }'),
+    ("only older Claude readings fade their provider colour",
+     lambda t: once(t[VIEW], 'isClaude(line.provider) && line.state == "older" ? 0.55 : 1')
+               and once(t[VIEW], 'return color.opacity(fillOpacity(line))'),
+     VIEW, 'isClaude(line.provider) && line.state == "older" ? 0.55 : 1', 'line.state == "older" ? 0.55 : 1'),
     ("the header Refresh imports only while tracking",
      lambda t: once(t[ACTIVITY], HEADER), ACTIVITY, "refresh(importNew: model.sessionUsage.enabled, cursorNow: true)", "refresh(importNew: true, cursorNow: true)"),
     ("every helper call goes through helperArguments",
