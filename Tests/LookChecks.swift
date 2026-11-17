@@ -164,6 +164,30 @@ import Vision
         defaults.set(false, forKey: SettingsHub.classicKey)
         defaults.removeObject(forKey: SettingsHub.lastCategoryKey)
 
+        // The reserve (merge run's reserve-removed mutant survived, 2026-11-17 11:31): at the shipped widths all three wordings
+        // happen to wrap alike, so only a sweep of widths shows what the hidden tallest wording is for. At every width from
+        // 100 to 400 pt the line is one height whatever it says; at least one width wraps the wordings differently, or the sweep
+        // proves nothing.
+        do {
+            func height(_ chosen: COSLook, _ applied: COSLook, _ width: CGFloat, reserve: Bool = true) -> CGFloat {
+                defaults.set(applied.rawValue, forKey: COSLook.appliedKey)
+                let line = COSLook.helperLine(chosen: chosen, applied: applied)
+                let view: AnyView = reserve ? AnyView(COSLookHelperLine(chosenRaw: chosen.rawValue).frame(width: width))
+                    : AnyView(Text(line).font(COSType.body(11)).lineLimit(nil).fixedSize(horizontal: false, vertical: true).frame(width: width))
+                let host = NSHostingView(rootView: view)
+                return host.fittingSize.height
+            }
+            var uneven: [CGFloat] = [], wrapsApart: [CGFloat] = []
+            for width in stride(from: CGFloat(100), through: 400, by: 4) {
+                let states = [(COSLook.amber, COSLook.amber), (.espresso, .amber), (.amber, .espresso)]
+                if Set(states.map { height($0.0, $0.1, width) }).count != 1 { uneven.append(width) }
+                if Set(states.map { height($0.0, $0.1, width, reserve: false) }).count != 1 { wrapsApart.append(width) }
+            }
+            check(!wrapsApart.isEmpty, "[reserve] the sweep reaches widths where the bare wordings wrap differently (else it proves nothing)")
+            check(uneven.isEmpty, "[reserve] the line under Look is one height at every width whatever it says: differs at \(uneven.prefix(6)) pt (bare wordings differ at \(wrapsApart.prefix(6)))")
+            defaults.removeObject(forKey: COSLook.defaultsKey); defaults.removeObject(forKey: COSLook.appliedKey)
+        }
+
         // The typed draft (lead 08:2x): Work, edit a task folder without Save, General, tap the other look, back to Work.
         do {
             let model = offlineModel()
