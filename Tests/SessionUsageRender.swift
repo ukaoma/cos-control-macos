@@ -365,31 +365,29 @@ import SwiftUI
         })
         held.uncoverGap = 0 // the cap has its own run below; this one is about ownership
         Task { @MainActor in
-            func until(_ what: String, _ ok: () -> Bool) async {
-                for _ in 0..<400 { if ok() { return }; try? await Task.sleep(nanoseconds: 5_000_000) }
-                fatalError("plan: \(what)")
-            }
+            // Waits are inline loops, not a helper taking a closure: Swift 6 refused to send the main-actor condition
+            // closure to an async local function (block 1, 10:13, eight "sending main actor-isolated value" errors).
             func still(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
             // 1. Visible reads (read 1); hidden cancels it: not loading at once, and its late success never lands.
-            held.setVisible(true); await until("the first visible change did not read") { gate.calls == 1 && held.loading }
+            held.setVisible(true); for _ in 0..<400 where !(gate.calls == 1 && held.loading) { await still(0.005) }; guard gate.calls == 1 && held.loading else { fatalError("plan: the first visible change did not read") }
             held.setVisible(false)
             guard !held.loading else { fatalError("plan: hiding left the page reading") }
-            gate.open.insert(1); await until("read 1 did not drain") { gate.active == 0 }; await still(0.05)
+            gate.open.insert(1); for _ in 0..<400 where !(gate.active == 0) { await still(0.005) }; guard gate.active == 0 else { fatalError("plan: read 1 did not drain") }; await still(0.05)
             guard held.pane == nil, !held.failed, !held.loading, gate.calls == 1 else { fatalError("plan: a read cancelled by hiding published (\(String(describing: held.pane?.readAt)))") }
             // 2. Visible (read 2), hidden, visible again at once: one successor waits for read 2 to drain, never beside it.
-            held.setVisible(true); await until("hidden then visible did not read") { gate.calls == 2 }
+            held.setVisible(true); for _ in 0..<400 where !(gate.calls == 2) { await still(0.005) }; guard gate.calls == 2 else { fatalError("plan: hidden then visible did not read") }
             held.setVisible(false); held.setVisible(true)
             guard held.loading, gate.calls == 2 else { fatalError("plan: reappearing while a read drains dropped its read or overlapped (\(gate.calls))") }
             gate.fails.insert(2); gate.open.insert(2)
-            await until("no single read after the cancelled one drained") { gate.calls == 3 }
+            for _ in 0..<400 where !(gate.calls == 3) { await still(0.005) }; guard gate.calls == 3 else { fatalError("plan: no single read after the cancelled one drained") }
             guard held.pane == nil, !held.failed, gate.most == 1 else { fatalError("plan: the cancelled read's failure landed, or two reads ran at once (\(gate.most))") }
-            gate.open.insert(3); await until("the successor did not land") { held.pane?.readAt == answer(3).readAt && !held.loading }
+            gate.open.insert(3); for _ in 0..<400 where !(held.pane?.readAt == answer(3).readAt && !held.loading) { await still(0.005) }; guard held.pane?.readAt == answer(3).readAt && !held.loading else { fatalError("plan: the successor did not land") }
             guard gate.calls == 3, gate.most == 1 else { fatalError("plan: more than one successor (\(gate.calls))") }
             // 3. A caller's cancel (Refresh's task cancelled): the page stops reading at once and the late answer never lands.
             let refresh = Task { @MainActor in await held.load(refresh: true) }
-            await until("Refresh did not read") { gate.calls == 4 }
-            refresh.cancel(); await until("a cancelled Refresh left the page reading") { !held.loading }
-            gate.open.insert(4); await until("read 4 did not drain") { gate.active == 0 }; await still(0.05)
+            for _ in 0..<400 where !(gate.calls == 4) { await still(0.005) }; guard gate.calls == 4 else { fatalError("plan: Refresh did not read") }
+            refresh.cancel(); for _ in 0..<400 where !(!held.loading) { await still(0.005) }; guard !held.loading else { fatalError("plan: a cancelled Refresh left the page reading") }
+            gate.open.insert(4); for _ in 0..<400 where !(gate.active == 0) { await still(0.005) }; guard gate.active == 0 else { fatalError("plan: read 4 did not drain") }; await still(0.05)
             guard held.pane?.readAt == answer(3).readAt, !held.failed else { fatalError("plan: a cancelled Refresh published") }
             // 4. Hidden with nothing in flight: no read, no wake.
             held.setVisible(false); await still(0.1)
