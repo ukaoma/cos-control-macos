@@ -187,16 +187,27 @@ import Vision
                 if let scroll { scroll.contentView.scroll(to: NSPoint(x: 0, y: 40)); scroll.reflectScrolledClipView(scroll.contentView); pump(0.4) }
                 let offset = scroll?.contentView.bounds.origin.y
                 let before = snapshot(host)
+                // Control: with no tap, the page is still for a second (else the band below measures something else).
+                pump(1.0)
+                let quiet = changedRows(before, snapshot(host), height: height)
                 COSLook.set(.espresso); pump(1.0)
                 let after = snapshot(host)
+                let offsetAfter = pageScroll(host)?.contentView.bounds.origin.y
                 let rows = changedRows(before, after, height: height)
                 let band = (rows.last ?? 0) - (rows.first ?? 0)
+                if quiet.count > 0 || band > 64, let dir = ProcessInfo.processInfo.environment["LOOK_SHOTS"] {
+                    try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+                    try? before.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(route)-\(size)-before.png"))
+                    try? after.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(route)-\(size)-after.png"))
+                }
+                print("look diagnostic [row \(route) \(size)]: still \(quiet.isEmpty ? "yes" : "no, rows \(quiet.first ?? -1) to \(quiet.last ?? -1)"); offset \(offset ?? -1) then \(offsetAfter ?? -1); changed \(rows.first ?? -1) to \(rows.last ?? -1)")
+                check(quiet.isEmpty, "[row \(route) \(size)] the page is still for a second with no tap: rows \(quiet.first ?? -1) to \(quiet.last ?? -1) changed")
+                if !classic {
+                    check(scroll != nil && offset == 40 && offsetAfter == offset,
+                          "[row \(route) \(size)] the page keeps its scroll offset after the tap: \(offset ?? -1) then \(offsetAfter ?? -1)")
+                }
                 check(!rows.isEmpty && band <= 64,
                       "[row \(route) \(size)] the tap redraws only the Look row (its pick and its line): changed rows \(rows.first ?? -1) to \(rows.last ?? -1) pt, \(band) pt tall")
-                if !classic {
-                    check(scroll != nil && offset == 40 && scroll?.contentView.bounds.origin.y == offset,
-                          "[row \(route) \(size)] the page keeps its scroll offset after the tap: \(offset ?? -1) then \(scroll?.contentView.bounds.origin.y ?? -1)")
-                }
                 COSLook.set(.amber); pump(1.0)
                 check(changedRows(before, snapshot(host), height: height).isEmpty, "[row \(route) \(size)] choosing Amber again draws the page exactly as before")
                 window.contentView = nil; window.close()
