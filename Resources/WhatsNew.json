@@ -1,14 +1,15 @@
 {
   "version": "0.5.401",
   "whatsNew": {
-    "summary": "Open result on a COS chat card now opens the session that replied, and typing in the COS chat keeps up with you. Plus everything in 0.5.400: turning phone approvals on keeps the phone you already enrolled.",
+    "summary": "Open result on a COS chat card now opens the session that replied, and typing in the COS chat is faster. Pairs with server 7.0.52. Plus everything in 0.5.400: turning phone approvals on keeps the phone you already enrolled.",
     "sections": [
       {
         "title": "0.5.401",
         "items": [
           "Open result on a COS chat card opens the session that replied, and Back to the COS chat returns you. Before, the button did nothing on the Mac.",
           "A Reply ready card is headed by its session's name when your session list has it. The line under it still says which agent replied.",
-          "Typing in the COS chat no longer rebuilds the whole conversation on every key, and an open chat skips refreshes that changed nothing."
+          "Typing in the COS chat is faster: it no longer rebuilds the whole conversation on every key, and an open chat skips refreshes that changed nothing.",
+          "Works with server 7.0.52, and still with server 7.0.51 and 7.0.50."
         ]
       },
       {
