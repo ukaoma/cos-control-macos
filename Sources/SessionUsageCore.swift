@@ -3228,6 +3228,15 @@ enum PlanRulerPresentation {
         f.dateFormat = days > 1 && days < 7 ? "EEE" : cal.component(.year, from: date) == cal.component(.year, from: now) ? "MMM d," : "MMM d, yyyy,"
         return "\(f.string(from: date)) \(time)"
     }
+    /// When a pause or limit ended, in spoken order, as the web says it (W1 07cd692d endedWhen): "at 2:02 AM" today,
+    /// "yesterday at 11:50 PM", "Sun at 11:50 PM", "Nov 3 at 8:00 AM", "Dec 20, 2025 at 10:00 AM"; never "at yesterday …".
+    static func endedWhen(_ date: Date, now: Date, timeZone: TimeZone = .current) -> String {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "h:mm a"; f.timeZone = timeZone
+        let full = when(date, now: now, timeZone: timeZone), time = f.string(from: date)
+        guard full != time, full.hasSuffix(" " + time) else { return "at \(time)" }
+        let day = full.dropLast(time.count + 1)
+        return "\(day.hasSuffix(",") ? day.dropLast() : day) at \(time)"
+    }
     /// A pause or limit whose `until` has passed is not current (Control showed "Paused until 11:50 PM" at 6:55 the next
     /// morning, 2026-11-17): its words say it is over, and it shows no number, ruler, estimate or window words (the server's
     /// "At its plan limit until …" would still assert the limit, Codex review 08:5x). Control Web does the same.
@@ -3236,7 +3245,7 @@ enum PlanRulerPresentation {
         let what = line.state == "limit" ? "limit" : "pause"
         let over = what == "limit" ? "Limit over" : "Pause over"
         return PlanLine(provider: line.provider, name: line.name, state: "not_read", usedPct: nil, gonePct: nil, windowWords: "",
-                        short: over, shortLong: "\(over). Refresh to read", long: "The \(what) ended at \(when(end, now: now, timeZone: timeZone)). Refresh to read it again.",
+                        short: over, shortLong: "\(over). Refresh to read", long: "The \(what) ended \(endedWhen(end, now: now, timeZone: timeZone)). Refresh to read it again.",
                         quiet: "\(line.name): \(what) over", readAt: line.readAt, estimate: nil, until: line.until)
     }
     /// The whole pane as it stands now: every line through current(); the closed row's quiet words rebuilt when one ended.

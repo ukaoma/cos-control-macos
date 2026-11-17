@@ -2330,6 +2330,13 @@ extension Checks {
         check(mid("2026-11-01T05:00:00Z") == P.parse("2026-11-02T06:00:00Z"), "plan: the 25-hour day daylight time ends")
         check(mid("2027-03-14T06:00:00Z") == P.parse("2027-03-15T05:00:00Z"), "plan: the 23-hour day daylight time starts")
         check(mid("2026-12-31T23:00:00Z") == P.parse("2027-01-01T06:00:00Z"), "plan: across the new year")
+        // When a pause or limit ended, in the web's spoken order (W1 07cd692d, Q1 09:3x): never "ended at yesterday 11:50 PM".
+        let ended: (String, String) -> String = { end, now in P.endedWhen(P.parse(end)!, now: P.parse(now)!, timeZone: chicago) }
+        check(ended("2026-11-17T08:02:00Z", "2026-11-17T12:55:00Z") == "at 2:02 AM", "plan: a pause that ended today says at the time")
+        check(ended("2026-11-17T05:50:00Z", "2026-11-17T12:55:00Z") == "yesterday at 11:50 PM", "plan: a pause that ended yesterday says yesterday at")
+        check(ended("2026-11-16T05:50:00Z", "2026-11-17T12:55:00Z") == "Sun at 11:50 PM", "plan: a pause that ended this week names the weekday, then at")
+        check(ended("2026-11-03T14:00:00Z", "2026-11-17T12:55:00Z") == "Nov 3 at 8:00 AM", "plan: a pause that ended earlier names the date, then at")
+        check(ended("2025-12-20T16:00:00Z", "2026-01-05T12:55:00Z") == "Dec 20, 2025 at 10:00 AM", "plan: a pause that ended in another year names the year, then at")
         // until: decoded when the server sends it (7.0.54), absent from older servers.
         check(pane.lines.allSatisfy { $0.until == nil }, "plan: an older answer has no until")
         let paused = try JSONDecoder().decode(PlanLine.self, from: Data(#"{"provider":"claude","name":"Claude CLI","state":"paused","usedPct":null,"gonePct":null,"windowWords":"Week not known","short":"Paused until tonight 11:50 PM","shortLong":"Paused until tonight 11:50 PM","long":"Paused until tonight 11:50 PM.","quiet":"Claude CLI paused","readAt":null,"estimate":null,"until":"2026-11-17T05:50:21.000Z"}"#.utf8))
@@ -2338,13 +2345,13 @@ extension Checks {
         let morning = P.parse("2026-11-17T12:55:00Z")!, before = P.parse("2026-11-17T05:00:00Z")!, atEnd = P.parse("2026-11-17T05:50:21Z")!
         let over = P.current(paused, now: morning, timeZone: chicago)
         check(over.state == "not_read" && over.usedPct == nil && over.gonePct == nil && over.estimate == nil && !over.hasRuler && over.short == "Pause over"
-              && over.long == "The pause ended at yesterday 11:50 PM. Refresh to read it again." && over.quiet == "Claude CLI: pause over", "plan: an ended pause reads Pause over")
+              && over.long == "The pause ended yesterday at 11:50 PM. Refresh to read it again." && over.quiet == "Claude CLI: pause over", "plan: an ended pause reads Pause over")
         check(over.windowWords.isEmpty, "plan: an ended pause drops its window words")
         check(P.current(paused, now: before, timeZone: chicago) == paused, "plan: a pause still running keeps its words")
         check(P.current(paused, now: atEnd, timeZone: chicago).short == "Pause over", "plan: a pause ends at its until, not after")
         let limit = try JSONDecoder().decode(PlanLine.self, from: Data(#"{"provider":"codex","name":"Codex","state":"limit","usedPct":100,"gonePct":null,"windowWords":"","short":"Limit reached, back tonight 11:50 PM","shortLong":"Limit reached, back tonight 11:50 PM","long":"Limit reached.","quiet":"Codex at its limit","readAt":null,"estimate":{"text":"t","arithmetic":"a"},"until":"2026-11-17T05:50:21.000Z"}"#.utf8))
         let lifted = P.current(limit, now: morning, timeZone: chicago)
-        check(lifted.short == "Limit over" && lifted.usedPct == nil && lifted.estimate == nil && lifted.long.hasPrefix("The limit ended at "), "plan: an ended limit reads Limit over")
+        check(lifted.short == "Limit over" && lifted.usedPct == nil && lifted.estimate == nil && lifted.long == "The limit ended yesterday at 11:50 PM. Refresh to read it again.", "plan: an ended limit reads Limit over")
         // Codex review 08:5x: server 7.0.54's limit row says "At its plan limit until …" in its window words; once ended,
         // that line must not keep asserting the limit, at the boundary too.
         let worded = PlanLine(provider: limit.provider, name: limit.name, state: limit.state, usedPct: limit.usedPct, gonePct: limit.gonePct,
