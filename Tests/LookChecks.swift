@@ -217,8 +217,19 @@ import Vision
                     check(scroll != nil && offset == 300 && offsetAfter == offset,
                           "[row \(route) \(size)] the page keeps its scroll offset after the tap: \(offset ?? -1) then \(offsetAfter ?? -1)")
                 }
-                let read = ocr(after).compactMap { $0.topCandidates(1).first?.string }
-                check(read.contains { $0.hasSuffix("Settings.") }, "[row \(route) \(size)] the line under Look reads whole, to 'leave Settings.', never cut off: \(read.filter { $0.contains("applies") || $0.contains("Settings") })")
+                // The line under Look, read whole (Q1 09:57): the text holding "applies when you", joined with the text right below
+                // it when it wraps, ends "leave Settings."; and that line is in the window with page drawn below it.
+                let seen = ocr(after)
+                let anchor = seen.first { ($0.topCandidates(1).first?.string ?? "").contains("applies when you") }
+                var line = anchor?.topCandidates(1).first?.string ?? ""
+                if let a = anchor?.boundingBox, !line.hasSuffix("Settings."),
+                   let next = seen.filter({ $0.boundingBox.maxY <= a.minY + 0.002 && $0.boundingBox.maxX > a.minX && $0.boundingBox.minX < a.maxX })
+                                  .max(by: { $0.boundingBox.maxY < $1.boundingBox.maxY }) {
+                    line += " " + (next.topCandidates(1).first?.string ?? "")
+                }
+                check(line.hasSuffix("leave Settings."), "[row \(route) \(size)] the line under Look reads whole, to 'leave Settings.', never cut off: '\(line)'")
+                let below = Double(anchor?.boundingBox.minY ?? 0) * Double(height)
+                check(anchor != nil && below >= 120, "[row \(route) \(size)] the Look line is in the window with page drawn below it: \(Int(below)) pt below, at least 120")
                 check(!rows.isEmpty && band <= 72,
                       "[row \(route) \(size)] the tap redraws only the Look row (its pick and its line): changed rows \(rows.first ?? -1) to \(rows.last ?? -1) pt, \(band) pt tall")
                 COSLook.set(.amber); pump(1.0)
