@@ -415,9 +415,26 @@ pet = (root / "Sources/SessionPet.swift").read_text()
 need("COSPalette.gold" not in pet.replace("COSPalette.espressoGold", ""), "[pets] the session pet keeps the fixed espresso gold")
 usage = (root / "Sources/SessionUsageView.swift").read_text()
 need("let amberLight = COSLook.current == .amber && colorScheme == .light" in usage
-     and "COSPalette.gold.opacity(amberLight ? min(0.76, 0.12 + 0.82 * level) : 0.12 + 0.82 * level)" in usage
+     and re.search(r"COSPalette\.gold\.opacity\(amberLight \? min\(0\.\d+, 0\.12 \+ 0\.82 \* level\) : 0\.12 \+ 0\.82 \* level\)", usage)
      and ".foregroundStyle(amberLight ? COSPalette.ink : (colorScheme == .light || level > 0.65 ? COSPalette.onGold : Color.primary))" in usage,
-     "[contrast] the usage calendar in Amber light keeps ink and caps the fill at 0.76 (4.5:1 on page and rail); Espresso and Amber dark as before")
+     "[contrast] the usage calendar in Amber light keeps ink and caps the fill (the cap is held to 4.5:1 below); Espresso and Amber dark as before")
+# The calendar's strongest Amber light cell, computed (lead 2026-11-17 06:54): gold at the cap over the page, ink on top, 4.5:1 or
+# better. Every value is read from the source, so a changed cap, gold, ink or page re-runs the sum.
+def _hex(h): return [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+def _lum(c):
+    c = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in c]
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+cap_m = re.search(r"amberLight \? min\((0\.\d+), 0\.12 \+ 0\.82 \* level\)", usage)
+gold_m = re.search(r"static let gold = Color\(nsColor: COSLook\.color\(amber: \(COSLook\.hex\(0x([0-9a-f]{6})\)", views)
+page_m = re.search(r"static let panelNS = lookNSColor\([^\n]*\n\s*amber: COSLook\.hex\(0x([0-9a-f]{6})\)", views)
+ink_m = re.search(r"static let ink = Color\(red: ([\d.]+), green: ([\d.]+), blue: ([\d.]+)\)", views)
+need(all((cap_m, gold_m, page_m, ink_m)), "[contrast] the calendar cap, Amber gold, Amber page and ink are readable")
+if all((cap_m, gold_m, page_m, ink_m)):
+    a, gold, page, ink = float(cap_m.group(1)), _hex(gold_m.group(1)), _hex(page_m.group(1)), [float(x) for x in ink_m.groups()]
+    cell = [a * g + (1 - a) * b for g, b in zip(gold, page)]
+    hi, lo = sorted((_lum(cell), _lum(ink)), reverse=True)
+    ratio = (hi + 0.05) / (lo + 0.05)
+    need(ratio >= 4.5, f"[contrast] ink on the strongest Amber light calendar cell (#{gold_m.group(1)} at {a} over #{page_m.group(1)}) is {ratio:.2f}:1, under 4.5:1")
 need(views.count('hubRow("HUB-LK")') == 1 and "COSLook.set($0); COSLook.refreshOpenWindows()" in views, "[settings] one Look row, which sets and repaints")
 
 if fails:
