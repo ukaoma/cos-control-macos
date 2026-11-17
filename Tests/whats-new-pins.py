@@ -193,10 +193,16 @@ pin("COSPalette.border" in button_view and "Color.clear" in button_view, "accent
 # Text contrast >= 4.5:1, computed from the token values themselves (WCAG 2 relative luminance), light and dark.
 ink_block = between(views, "private enum COSInk {", "\n}\n")
 def token(name):
-    m = re.search(name + r"NS = adaptiveNSColor\(\s*light:\s*NSColor\(red: ([\d.]+), green: ([\d.]+), blue: ([\d.]+), alpha: 1\),[^\n]*\n\s*dark:\s*NSColor\(red: ([\d.]+), green: ([\d.]+), blue: ([\d.]+), alpha: 1\)", ink_block)
+    # 0.5.402: each COSInk token is lookNSColor(amber: hex light, hex dark, espresso: NSColor light, NSColor dark). Both looks
+    # are read and both are held to the contrast floors below.
+    m = re.search(name + r"NS = lookNSColor\([^\n]*\n\s*amber: COSLook\.hex\(0x([0-9a-f]{6})\), COSLook\.hex\(0x([0-9a-f]{6})\),\n\s*"
+                  r"espresso: NSColor\(red: ([\d.]+), green: ([\d.]+), blue: ([\d.]+), alpha: 1\),[^\n]*?\s*"
+                  r"NSColor\(red: ([\d.]+), green: ([\d.]+), blue: ([\d.]+), alpha: 1\)\)", ink_block)
     pin(m is not None, "contrast", f"cannot read the {name} token")
-    v = [float(x) for x in m.groups()]
-    return {"light": v[:3], "dark": v[3:]}
+    g = m.groups()
+    rgb = lambda h: [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    return {"amber": {"light": rgb(g[0]), "dark": rgb(g[1])},
+            "espresso": {"light": [float(x) for x in g[2:5]], "dark": [float(x) for x in g[5:8]]}}
 def luminance(rgb):
     lin = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb]
     return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
@@ -204,11 +210,12 @@ def ratio(a, b):
     la, lb = sorted((luminance(a), luminance(b)), reverse=True)
     return (la + 0.05) / (lb + 0.05)
 panel, card, subtle, accent, on_accent, raised = (token(n) for n in ("panel", "card", "subtle", "accent", "onAccent", "raised"))
-for mode in ("light", "dark"):
-    for words, ground, what in ((subtle, panel, "the build line and footer note on the panel"), (on_accent, accent, "the primary button's words"),
-                                (accent, card, "the bullet dots and hover words on a card"), (subtle, raised, "secondary words on a raised strip")):
-        r = ratio(words[mode], ground[mode])
-        pin(r >= 4.5, "contrast", f"{what} in {mode} is {r:.2f}:1, under 4.5:1")
+for look in ("amber", "espresso"):
+    for mode in ("light", "dark"):
+        for words, ground, what in ((subtle, panel, "the build line and footer note on the panel"), (on_accent, accent, "the primary button's words"),
+                                    (accent, card, "the bullet dots and hover words on a card"), (subtle, raised, "secondary words on a raised strip")):
+            r = ratio(words[look][mode], ground[look][mode])
+            pin(r >= 4.5, "contrast", f"{what} in {look} {mode} is {r:.2f}:1, under 4.5:1")
 
 # The gate runs it.
 pin('"$ROOT/Tests/run-whats-new.sh"' in run_sh, "gate", "Tests/run.sh runs the What's New gate")

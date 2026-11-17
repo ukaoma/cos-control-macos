@@ -1717,7 +1717,7 @@ struct SessionUsageCalendar: View {
                     .overlay {
                         if numbers {
                             Text(cellFigure(summary)).font(COSType.body(11)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
-                                .foregroundStyle(colorScheme == .light || level > 0.65 ? COSPalette.ink : Color.primary)
+                                .foregroundStyle(level > 0.65 ? COSPalette.onGold : (colorScheme == .light ? COSPalette.ink : Color.primary))
                         }
                     }
                     .overlay {

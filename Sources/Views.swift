@@ -9,6 +9,53 @@ private func adaptiveNSColor(light: NSColor, dark: NSColor) -> NSColor {
     }
 }
 
+/// 0.5.402 (Miles 2026-11-16 23:39): Amber is the default look, with a switch back to Espresso, the look through 0.5.401.
+/// The choice is kept only in this app's own defaults (key `cos.look`), so it survives updates. It is never sent anywhere,
+/// never logged and never counted. A missing or unknown value means Amber. Amber's values are Control Web's amber.css
+/// (server 7.0.53, light and dark blocks); Espresso's are exactly the values these palettes had before.
+enum COSLook: String, CaseIterable, Sendable {
+    case amber, espresso
+    static let defaultsKey = "cos.look"
+    static let didChange = Notification.Name("COSLookDidChange")
+    static func parse(_ raw: String?) -> COSLook { raw == COSLook.espresso.rawValue ? .espresso : .amber }
+    static var current: COSLook { parse(UserDefaults.standard.string(forKey: defaultsKey)) }
+    /// Stores the choice explicitly (a later default change never overrides a choice he made) and tells open windows.
+    static func set(_ look: COSLook) {
+        UserDefaults.standard.set(look.rawValue, forKey: defaultsKey)
+        NotificationCenter.default.post(name: didChange, object: nil)
+    }
+    var title: String { self == .amber ? "Amber" : "Espresso" }
+    /// Every open window draws again with the new look: the window backing is set again, and each window's appearance is
+    /// set to its own current appearance and back, which makes AppKit and SwiftUI resolve their dynamic colours again.
+    @MainActor static func refreshOpenWindows() {
+        for window in NSApp.windows {
+            let saved = window.appearance
+            let dark = window.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            window.appearance = saved
+            if window.isOpaque, let background = window.backgroundColor { window.backgroundColor = background }
+            window.contentView?.needsDisplay = true
+            window.viewsNeedDisplay = true
+        }
+    }
+    static func hex(_ value: UInt32, _ alpha: CGFloat = 1) -> NSColor {
+        NSColor(srgbRed: CGFloat((value >> 16) & 0xff) / 255, green: CGFloat((value >> 8) & 0xff) / 255, blue: CGFloat(value & 0xff) / 255, alpha: alpha)
+    }
+    /// One colour, chosen at draw time by look and by light or dark appearance.
+    static func color(amber: (light: NSColor, dark: NSColor), espresso: (light: NSColor, dark: NSColor)) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let pair = current == .espresso ? espresso : amber
+            return dark ? pair.dark : pair.light
+        }
+    }
+}
+
+/// A palette colour: Amber's light and dark values, then Espresso's (the unchanged pre-0.5.402 pair).
+private func lookNSColor(amber light: NSColor, _ dark: NSColor, espresso eLight: NSColor, _ eDark: NSColor) -> NSColor {
+    COSLook.color(amber: (light, dark), espresso: (eLight, eDark))
+}
+
 /// Inline photo view. Was a sheet; see ControlPanel.body for why sheets cannot
 /// be used from a MenuBarExtra panel.
 private struct MediaPreviewPane: View {
@@ -47,44 +94,51 @@ private struct MediaPreviewPane: View {
 /// accents stay put (they read on both). Used by both SwiftUI (Color) and the
 /// window backing (NSColor).
 private enum COSInk {
-    static let panelNS = adaptiveNSColor(
-        light: NSColor(red: 0.96, green: 0.94, blue: 0.90, alpha: 1),   // cream
-        dark:  NSColor(red: 0.09, green: 0.07, blue: 0.05, alpha: 1))   // espresso
-    static let cardNS = adaptiveNSColor(
-        light: NSColor(red: 1.00, green: 1.00, blue: 1.00, alpha: 1),   // white
-        dark:  NSColor(red: 0.15, green: 0.115, blue: 0.085, alpha: 1)) // dark card
-    static let lineNS = adaptiveNSColor(
-        light: NSColor(red: 0.45, green: 0.34, blue: 0.16, alpha: 0.20),
-        dark:  NSColor(red: 0.79, green: 0.66, blue: 0.43, alpha: 0.16))
+    static let panelNS = lookNSColor(  // Amber: web --page
+        amber: COSLook.hex(0xf5f0e6), COSLook.hex(0x1a0f09),
+        espresso: NSColor(red: 0.96, green: 0.94, blue: 0.90, alpha: 1), // cream
+                  NSColor(red: 0.09, green: 0.07, blue: 0.05, alpha: 1)) // espresso
+    static let cardNS = lookNSColor(  // Amber: web --panel
+        amber: COSLook.hex(0xffffff), COSLook.hex(0x22140c),
+        espresso: NSColor(red: 1.00, green: 1.00, blue: 1.00, alpha: 1), // white
+                  NSColor(red: 0.15, green: 0.115, blue: 0.085, alpha: 1)) // dark card
+    static let lineNS = lookNSColor(  // Amber: web --panel-border
+        amber: COSLook.hex(0xe3d9c6), COSLook.hex(0x3a2416),
+        espresso: NSColor(red: 0.45, green: 0.34, blue: 0.16, alpha: 0.20), NSColor(red: 0.79, green: 0.66, blue: 0.43, alpha: 0.16))
     // 0.5.221 — the Memories theme's accent, danger, muted and raised values
     // (memories-theme.css light, memories.html dark), so a native pane reads
     // the same as the web one in both appearances. Gold (#c9a86e) is too faint
     // to read as text on a white card; the light accent is the theme's #89662d.
-    static let accentNS = adaptiveNSColor(
-        light: NSColor(red: 0.537, green: 0.400, blue: 0.176, alpha: 1),  // #89662d
-        dark:  NSColor(red: 0.788, green: 0.659, blue: 0.431, alpha: 1))  // #c9a86e
+    static let accentNS = lookNSColor(  // Amber: web --accent
+        amber: COSLook.hex(0xa8481a), COSLook.hex(0xf29a45),
+        espresso: NSColor(red: 0.537, green: 0.400, blue: 0.176, alpha: 1), // #89662d
+                  NSColor(red: 0.788, green: 0.659, blue: 0.431, alpha: 1)) // #c9a86e
     static let dangerNS = adaptiveNSColor(
         light: NSColor(red: 0.647, green: 0.278, blue: 0.196, alpha: 1),  // #a54732
         dark:  NSColor(red: 0.910, green: 0.643, blue: 0.580, alpha: 1))  // #e8a494
-    static let mutedNS = adaptiveNSColor(
-        light: NSColor(red: 0.455, green: 0.447, blue: 0.427, alpha: 1),  // #74726d
-        dark:  NSColor(red: 0.733, green: 0.682, blue: 0.604, alpha: 1))  // #bbae9a
-    static let raisedNS = adaptiveNSColor(
-        light: NSColor(red: 0.933, green: 0.910, blue: 0.867, alpha: 1),  // #eee8dd
-        dark:  NSColor(red: 0.188, green: 0.153, blue: 0.122, alpha: 1))  // #30271f
+    static let mutedNS = lookNSColor(  // Amber: web --sub
+        amber: COSLook.hex(0x66635e), COSLook.hex(0xc0a189),
+        espresso: NSColor(red: 0.455, green: 0.447, blue: 0.427, alpha: 1), // #74726d
+                  NSColor(red: 0.733, green: 0.682, blue: 0.604, alpha: 1)) // #bbae9a
+    static let raisedNS = lookNSColor(  // Amber: web --qopen (role mapping, for review)
+        amber: COSLook.hex(0xfbf7ef), COSLook.hex(0x28170d),
+        espresso: NSColor(red: 0.933, green: 0.910, blue: 0.867, alpha: 1), // #eee8dd
+                  NSColor(red: 0.188, green: 0.153, blue: 0.122, alpha: 1)) // #30271f
     // 0.5.283 (What's New in COS styling). Muted (#74726d) is 4.2:1 on the cream panel, under 4.5, so secondary words
     // set on the panel itself use this darker warm grey (5.3:1 on cream, 4.9:1 on raised); dark keeps muted's value.
-    static let subtleNS = adaptiveNSColor(
-        light: NSColor(red: 0.400, green: 0.388, blue: 0.369, alpha: 1),  // #66635e
-        dark:  NSColor(red: 0.733, green: 0.682, blue: 0.604, alpha: 1))  // #bbae9a
+    static let subtleNS = lookNSColor(  // Amber: web --sub
+        amber: COSLook.hex(0x66635e), COSLook.hex(0xc0a189),
+        espresso: NSColor(red: 0.400, green: 0.388, blue: 0.369, alpha: 1), // #66635e
+                  NSColor(red: 0.733, green: 0.682, blue: 0.604, alpha: 1)) // #bbae9a
     // A secondary button's hairline, visible on the panel in both appearances.
-    static let borderNS = adaptiveNSColor(
-        light: NSColor(red: 0.847, green: 0.800, blue: 0.714, alpha: 1),  // #d8ccb6
-        dark:  NSColor(red: 0.290, green: 0.231, blue: 0.169, alpha: 1))  // #4a3b2b
+    static let borderNS = lookNSColor(  // Amber: web --btn-border
+        amber: COSLook.hex(0xa87c62), COSLook.hex(0x8a6244),
+        espresso: NSColor(red: 0.847, green: 0.800, blue: 0.714, alpha: 1), // #d8ccb6
+                  NSColor(red: 0.290, green: 0.231, blue: 0.169, alpha: 1)) // #4a3b2b
     // Words on an accent fill: white on #89662d (5.3:1), ink on #c9a86e (7.8:1).
-    static let onAccentNS = adaptiveNSColor(
-        light: NSColor(red: 1.00, green: 1.00, blue: 1.00, alpha: 1),
-        dark:  NSColor(red: 0.12, green: 0.09, blue: 0.07, alpha: 1))
+    static let onAccentNS = lookNSColor(  // Amber: web --on-accent
+        amber: COSLook.hex(0xffffff), COSLook.hex(0x2a1206),
+        espresso: NSColor(red: 1.00, green: 1.00, blue: 1.00, alpha: 1), NSColor(red: 0.12, green: 0.09, blue: 0.07, alpha: 1))
 }
 
 /// MenuBarExtra(.window) is a translucent vibrancy window by default, so the
@@ -113,7 +167,15 @@ enum COSPalette {
     static let card = Color(nsColor: COSInk.cardNS)              // adaptive
     static let line = Color(nsColor: COSInk.lineNS)              // adaptive
     static let cream = Color(red: 0.96, green: 0.94, blue: 0.90) // COS mark on the ink tile
-    static let gold = Color(red: 0.79, green: 0.66, blue: 0.43)  // gotcos.com gold
+    /// 0.5.402: the brand fill. Espresso keeps the fixed gotcos.com gold in both appearances; Amber is the web accent
+    /// (#a8481a light, #f29a45 dark). Words on it use onGold, never ink, because white on #a8481a is the only safe pair.
+    static let gold = Color(nsColor: COSLook.color(amber: (COSLook.hex(0xa8481a), COSLook.hex(0xf29a45)),
+                                                   espresso: (NSColor(red: 0.79, green: 0.66, blue: 0.43, alpha: 1), NSColor(red: 0.79, green: 0.66, blue: 0.43, alpha: 1))))
+    /// 0.5.402: words and glyphs on a gold fill. Espresso: the fixed brand ink, as before; Amber: the web on-accent.
+    static let onGold = Color(nsColor: COSLook.color(amber: (COSLook.hex(0xffffff), COSLook.hex(0x2a1206)),
+                                                     espresso: (NSColor(red: 0.12, green: 0.09, blue: 0.07, alpha: 1), NSColor(red: 0.12, green: 0.09, blue: 0.07, alpha: 1))))
+    /// 0.5.402: the fixed gotcos.com gold in every look, for what stays as it is (the session pet's own chrome).
+    static let espressoGold = Color(red: 0.79, green: 0.66, blue: 0.43)
     static let amber = Color(red: 0.79, green: 0.50, blue: 0.27)
     static let green = Color(red: 0.20, green: 0.58, blue: 0.34)
     static let accent = Color(nsColor: COSInk.accentNS)          // adaptive: text-weight gold
@@ -153,14 +215,14 @@ struct AppUpdateBanner: View {
                 Text(detail)
                     .font(COSType.body(11))
                     .opacity(failed == nil ? 0.78 : 1)
-                    .foregroundStyle(failed == nil ? AnyShapeStyle(COSPalette.ink) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(failed == nil ? AnyShapeStyle(COSPalette.onGold) : AnyShapeStyle(.secondary))
                     .fixedSize(horizontal: false, vertical: true)
                     .lineLimit(4)
             }
             Spacer(minLength: 8)
             action.layoutPriority(1)
         }
-        .foregroundStyle(failed == nil ? COSPalette.ink : Color.primary)
+        .foregroundStyle(failed == nil ? COSPalette.onGold : Color.primary)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12).padding(.vertical, 10)
         .background(failed == nil ? COSPalette.gold : COSPalette.card, in: RoundedRectangle(cornerRadius: 12))
@@ -175,7 +237,7 @@ struct AppUpdateBanner: View {
     @ViewBuilder private var icon: some View {
         switch flow.phase {
         case .staging, .applying:
-            COSSpinner(size: 18, ink: COSPalette.ink, track: COSPalette.ink.opacity(0.18))
+            COSSpinner(size: 18, ink: COSPalette.onGold, track: COSPalette.onGold.opacity(0.18))
         case .failed:
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 19, weight: .semibold))
@@ -184,7 +246,7 @@ struct AppUpdateBanner: View {
             Image(systemName: "arrow.down.circle.fill")
                 .font(.system(size: 22, weight: .semibold))
                 .symbolRenderingMode(.palette)
-                .foregroundStyle(COSPalette.gold, COSPalette.ink)
+                .foregroundStyle(COSPalette.gold, COSPalette.onGold)
         }
     }
 
@@ -545,6 +607,8 @@ struct ControlPanel: View {
     var hub: SettingsHubHost?
     /// General, Advanced: Use classic Settings. On, Activity draws mainPanel again (the rollback without a reinstall).
     @AppStorage(SettingsHub.classicKey) private var useClassicSettings = false
+    /// 0.5.402: the look (COSLook). Read here only so the Look row redraws when it changes; COSLook owns the value.
+    @AppStorage(COSLook.defaultsKey) private var cosLookRaw = ""
     /// 0.5.387: Basic or All settings. Empty until the person uses the switch; then the pick wins (SettingsHubView.resolved).
     /// Written only by the switch (lead, 2026-11-09), so the cohort default is read lazily on every draw.
     @AppStorage(SettingsHubView.key) private var hubViewChoice = ""
@@ -4239,6 +4303,12 @@ private extension ControlPanel {
                 hubRow("UT-25") {
                     COSDropdown(hubLabel("UT-25"), selection: Binding(get: { model.clockStyle }, set: { model.setClockStyle($0) }),
                                 options: ClockStyle.allCases.map { COSDropdownOption($0, $0.label) }, showsLabel: false)
+                        .frame(width: 200)
+                }
+                // 0.5.402 (Miles 2026-11-16 23:39): Amber is the default; Espresso is the look through 0.5.401. Kept on this Mac only.
+                hubRow("HUB-LK") {
+                    COSDropdown(hubLabel("HUB-LK"), selection: Binding(get: { COSLook.parse(cosLookRaw) }, set: { COSLook.set($0); COSLook.refreshOpenWindows() }),
+                                options: COSLook.allCases.map { COSDropdownOption($0, $0.title) }, showsLabel: false)
                         .frame(width: 200)
                 }
             }

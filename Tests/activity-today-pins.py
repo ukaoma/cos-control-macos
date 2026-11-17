@@ -333,6 +333,88 @@ for bad, label in (("—", "em dash"), ("→", "arrow"), ("You said", "attributi
     need(not any(bad in l for l in literals), f"[copy] no {label} in Today's words")
 need("Your COS" not in "".join(literals), "[copy] no 'Your COS' section label")
 
+# ── 0.5.402 the look (Miles 2026-11-16 23:39; lead R3 and R4). Amber is the default with a switch back to Espresso. Espresso
+# is exactly 0.5.401's palette; Amber's web-token values are Control Web's amber.css (server 7.0.53, both blocks); the choice
+# stays on this Mac (no network, no log, no count).
+ESPRESSO_TODAY = {  # 0.5.401's TodayInk pairs, light then dark (read from 2b9f95f)
+    "page": ("hex(0xf5f0e6)", "hex(0x17120e)"),
+    "rail": ("hex(0xefe8db)", "hex(0x1c1611)"),
+    "railBorder": ("hex(0xe0d5c0)", "hex(0x2e251d)"),
+    "railHover": ("hex(0xe8e0d1)", "hex(0x261e17)"),
+    "railActive": ("hex(0xffffff)", "hex(0x2a2119)"),
+    "ink": ("hex(0x1f1712)", "hex(0xefe7dc)"),
+    "sub": ("hex(0x66635e)", "hex(0xb3a796)"),
+    "grey": ("hex(0x5c5a55)", "hex(0xa39887)"),
+    "hot": ("hex(0x8a4b1c)", "hex(0xe8a46c)"),
+    "panel": ("hex(0xffffff)", "hex(0x221b15)"),
+    "panelBorder": ("hex(0xe3d9c6)", "hex(0x3a2f25)"),
+    "rowBorder": ("hex(0xefe7d8)", "hex(0x2e251d)"),
+    "qopen": ("hex(0xfbf7ef)", "hex(0x2a2119)"),
+    "accent": ("hex(0x89662d)", "hex(0xd9b06a)"),
+    "onAccent": ("hex(0xffffff)", "hex(0x17120e)"),
+    "btnBorder": ("hex(0xa08a66)", "hex(0x7a6650)"),
+    "btnBg": ("hex(0xffffff)", "hex(0x221b15)"),
+    "runBg": ("hex(0x2b211a)", "hex(0x2f241b)"),
+    "runBorder": ("hex(0x2b211a)", "hex(0x7a6650)"),
+    "runTitle": ("hex(0xf2ebe0)", "hex(0xf2ebe0)"),
+    "runSub": ("hex(0xbbae9a)", "hex(0xc4b6a1)"),
+    "runOpen": ("hex(0xe2c58f)", "hex(0xe6c78f)"),
+    "runCount": ("hex(0xc9a86e)", "hex(0xe6c78f)"),
+    "runLine": ("hex(0xc9a86e, 0.20)", "hex(0xe6c78f, 0.18)"),
+    "ok": ("hex(0x1f6b3d)", "hex(0x6ccf8f)"),
+    "suggBg": ("hex(0xfbf7ef)", "hex(0x1f1813)"),
+    "suggBorder": ("hex(0x9c8460)", "hex(0x7a6650)"),
+    "suggSrc": ("hex(0x4e4a44)", "hex(0xc4b6a1)"),
+    "suggLine": ("hex(0xe6dccb)", "hex(0x3a2f25)"),
+    "cardBg": ("hex(0xfffdf9)", "hex(0x1f1813)"),
+    "cardFade": ("hex(0xffffff)", "hex(0x221b15)"),
+    "cardFadeA": ("hex(0xffffff, 0.55)", "hex(0x221b15, 0.6)"),
+    "cardFadeB": ("hex(0xffffff, 0)", "hex(0x221b15, 0)"),
+    "dot": ("hex(0x89662d, 0.26)", "hex(0xd9b06a, 0.20)"),
+    "cardFoot": ("hex(0x57534d)", "hex(0xb3a796)"),
+    "hotBorder": ("hex(0xe7c9a5)", "hex(0x6b4a2e)"),
+    "kbdBorder": ("hex(0xd8ccb6)", "hex(0x4a3d30)"),
+    "hubAdvancedBg": ("hex(0xfbf7ef)", "hex(0x1c1611)"),
+}
+AMBER_WEB = {  # amber.css: html[data-look='amber'][data-theme='light'] / [data-theme='dark']
+    "page": ("hex(0xf5f0e6)", "hex(0x1a0f09)"), "rail": ("hex(0xefe8db)", "hex(0x150b06)"), "railBorder": ("hex(0xe0d5c0)", "hex(0x2a1a10)"),
+    "railActive": ("hex(0xffffff)", "hex(0xf29a45, 0.14)"), "ink": ("hex(0x1f1712)", "hex(0xf6e7d6)"), "sub": ("hex(0x66635e)", "hex(0xc0a189)"),
+    "grey": ("hex(0x5c5a55)", "hex(0xf6e7d6, 0.62)"), "hot": ("hex(0x8a3a10)", "hex(0xf6b46e)"), "panel": ("hex(0xffffff)", "hex(0x22140c)"),
+    "panelBorder": ("hex(0xe3d9c6)", "hex(0x3a2416)"), "rowBorder": ("hex(0xefe7d8)", "hex(0x2c1a0f)"), "qopen": ("hex(0xfbf7ef)", "hex(0x28170d)"),
+    "accent": ("hex(0xa8481a)", "hex(0xf29a45)"), "onAccent": ("hex(0xffffff)", "hex(0x2a1206)"), "btnBorder": ("hex(0xa87c62)", "hex(0x8a6244)"),
+    "btnBg": ("hex(0xffffff)", "hex(0x22140c)"), "runBg": ("hex(0x22140c)", "hex(0x22140c)"), "runBorder": ("hex(0x22140c)", "hex(0x5a3620)"),
+    "runTitle": ("hex(0xf6e7d6)", "hex(0xf6e7d6)"), "runSub": ("hex(0xc0a189)", "hex(0xc0a189)"), "runOpen": ("hex(0xf6b46e)", "hex(0xf6b46e)"),
+    "runCount": ("hex(0xf29a45)", "hex(0xf29a45)"), "runLine": ("hex(0xffbe8c, 0.13)", "hex(0xffbe8c, 0.1)"), "ok": ("hex(0x1f6b3d)", "hex(0x6ccf8f)"),
+    "kbdBorder": ("hex(0xd8ccb6)", "hex(0x4a2e1c)"),
+}
+look_lines = {m.group(1): (m.group(2), m.group(3), m.group(4), m.group(5)) for m in re.finditer(
+    r"    static let (\w+) = look\(amber: \((hex\([^)]*\)), (hex\([^)]*\))\), espresso: \((hex\([^)]*\)), (hex\([^)]*\))\)\)", today)}
+need("pair(" not in today[:today.index("    static let pulse")].split("private static func look(")[1], "[look] every TodayInk palette colour chooses by look")
+need(set(ESPRESSO_TODAY) <= set(look_lines), f"[espresso] every 0.5.401 TodayInk colour is still there ({sorted(set(ESPRESSO_TODAY) - set(look_lines))})")
+for name, (light, dark) in ESPRESSO_TODAY.items():
+    got = look_lines.get(name, ("", "", "", ""))
+    norm = lambda v: v.replace("0.20)", "0.2)").replace("0.10)", "0.1)")
+    need((norm(got[2]), norm(got[3])) == (norm(light), norm(dark)), f"[espresso] {name} is exactly 0.5.401's pair")
+for name, (light, dark) in AMBER_WEB.items():
+    got = look_lines.get(name, ("", "", "", ""))
+    need((got[0], got[1]) == (light, dark), f"[amber] {name} is amber.css's value")
+need(look_lines.get("mark", ("",) * 4)[:2] == ("hex(0xc06230)", "hex(0xd3773d)"), "[amber] the rail mark takes F1's final mark colours")
+views = (root / "Sources/Views.swift").read_text()
+look_enum = views[views.index("enum COSLook: String, CaseIterable, Sendable {"):views.index("/// A palette colour: Amber's light and dark values")]
+need('static let defaultsKey = "cos.look"' in look_enum and "raw == COSLook.espresso.rawValue ? .espresso : .amber" in look_enum,
+     "[default] the look is kept under cos.look, and anything but espresso is Amber")
+need("UserDefaults.standard.set(look.rawValue, forKey: defaultsKey)" in look_enum, "[stored] a choice is stored explicitly, so a later default never overrides it")
+need(not re.search(r"URLSession|URLRequest|Logger|os_log|print\(|NSLog|telemetry|count", look_enum),
+     "[privacy] the look never leaves the Mac: no network, no log line, no counter")
+brand = (root / "Sources/COSBrand.swift").read_text()
+need(brand.count("COSPalette.onGold") == 6 and "COSPalette.gold.opacity(configuration.isPressed ? 0.8 : 1)" in brand,
+     "[contrast] the six gold-filled controls write in onGold, never the fixed ink")
+need("static let onGold" in views and "espresso: (NSColor(red: 0.12, green: 0.09, blue: 0.07, alpha: 1)" in views,
+     "[espresso] onGold is the old fixed ink in Espresso")
+pet = (root / "Sources/SessionPet.swift").read_text()
+need("COSPalette.gold" not in pet.replace("COSPalette.espressoGold", ""), "[pets] the session pet keeps the fixed espresso gold")
+need(views.count('hubRow("HUB-LK")') == 1 and "COSLook.set($0); COSLook.refreshOpenWindows()" in views, "[settings] one Look row, which sets and repaints")
+
 if fails:
     for f in fails:
         print("Activity Today pin: " + f)

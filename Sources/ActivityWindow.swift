@@ -8522,45 +8522,53 @@ enum TodayInk {
         Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light })
     }
     private static func pair(_ light: UInt32, _ dark: UInt32) -> Color { pair(hex(light), hex(dark)) }
-    static let page = pair(0xf5f0e6, 0x17120e)
-    static let rail = pair(0xefe8db, 0x1c1611)
-    static let railBorder = pair(0xe0d5c0, 0x2e251d)
-    static let railHover = pair(0xe8e0d1, 0x261e17)
-    static let railActive = pair(0xffffff, 0x2a2119)
-    static let ink = pair(0x1f1712, 0xefe7dc)
-    static let sub = pair(0x66635e, 0xb3a796)
-    static let grey = pair(0x5c5a55, 0xa39887)
-    static let hot = pair(0x8a4b1c, 0xe8a46c)
-    static let panel = pair(0xffffff, 0x221b15)
-    static let panelBorder = pair(0xe3d9c6, 0x3a2f25)
-    static let rowBorder = pair(0xefe7d8, 0x2e251d)
-    static let qopen = pair(0xfbf7ef, 0x2a2119)
-    static let accent = pair(0x89662d, 0xd9b06a)
-    static let onAccent = pair(0xffffff, 0x17120e)
-    static let btnBorder = pair(0xa08a66, 0x7a6650)
-    static let btnBg = pair(0xffffff, 0x221b15)
-    static let runBg = pair(0x2b211a, 0x2f241b)
-    static let runBorder = pair(0x2b211a, 0x7a6650)
-    static let runTitle = pair(0xf2ebe0, 0xf2ebe0)
-    static let runSub = pair(0xbbae9a, 0xc4b6a1)
-    static let runOpen = pair(0xe2c58f, 0xe6c78f)
-    static let runCount = pair(0xc9a86e, 0xe6c78f)
-    static let runLine = pair(hex(0xc9a86e, 0.20), hex(0xe6c78f, 0.18))
-    static let ok = pair(0x1f6b3d, 0x6ccf8f)
-    static let suggBg = pair(0xfbf7ef, 0x1f1813)
-    static let suggBorder = pair(0x9c8460, 0x7a6650)
-    static let suggSrc = pair(0x4e4a44, 0xc4b6a1)
-    static let suggLine = pair(0xe6dccb, 0x3a2f25)
-    static let cardBg = pair(0xfffdf9, 0x1f1813)
-    static let cardFade = pair(0xffffff, 0x221b15)
-    static let cardFadeA = pair(hex(0xffffff, 0.55), hex(0x221b15, 0.6))
-    static let cardFadeB = pair(hex(0xffffff, 0), hex(0x221b15, 0))
-    static let dot = pair(hex(0x89662d, 0.26), hex(0xd9b06a, 0.20))
-    static let cardFoot = pair(0x57534d, 0xb3a796)
-    static let hotBorder = pair(0xe7c9a5, 0x6b4a2e)
-    static let kbdBorder = pair(0xd8ccb6, 0x4a3d30)
+    /// 0.5.402: a colour by look (COSLook, Views.swift) and appearance. Amber's values are Control Web's amber.css (server
+    /// 7.0.53) where a token exists; the rest are role mappings marked "role:". Espresso is exactly the pre-0.5.402 pair.
+    private static func look(amber: (NSColor, NSColor), espresso: (NSColor, NSColor)) -> Color {
+        Color(nsColor: COSLook.color(amber: (amber.0, amber.1), espresso: (espresso.0, espresso.1)))
+    }
+    static let page = look(amber: (hex(0xf5f0e6), hex(0x1a0f09)), espresso: (hex(0xf5f0e6), hex(0x17120e)))  // --page
+    static let rail = look(amber: (hex(0xefe8db), hex(0x150b06)), espresso: (hex(0xefe8db), hex(0x1c1611)))  // --rail
+    static let railBorder = look(amber: (hex(0xe0d5c0), hex(0x2a1a10)), espresso: (hex(0xe0d5c0), hex(0x2e251d)))  // --rail-border
+    static let railHover = look(amber: (hex(0xe8e0d1), hex(0x1f110b)), espresso: (hex(0xe8e0d1), hex(0x261e17)))  // role: between rail and qopen; light kept
+    static let railActive = look(amber: (hex(0xffffff), hex(0xf29a45, 0.14)), espresso: (hex(0xffffff), hex(0x2a2119)))  // --rail-active
+    static let ink = look(amber: (hex(0x1f1712), hex(0xf6e7d6)), espresso: (hex(0x1f1712), hex(0xefe7dc)))  // --ink
+    static let sub = look(amber: (hex(0x66635e), hex(0xc0a189)), espresso: (hex(0x66635e), hex(0xb3a796)))  // --sub
+    static let grey = look(amber: (hex(0x5c5a55), hex(0xf6e7d6, 0.62)), espresso: (hex(0x5c5a55), hex(0xa39887)))  // --grey
+    static let hot = look(amber: (hex(0x8a3a10), hex(0xf6b46e)), espresso: (hex(0x8a4b1c), hex(0xe8a46c)))  // --hot
+    static let panel = look(amber: (hex(0xffffff), hex(0x22140c)), espresso: (hex(0xffffff), hex(0x221b15)))  // --panel
+    static let panelBorder = look(amber: (hex(0xe3d9c6), hex(0x3a2416)), espresso: (hex(0xe3d9c6), hex(0x3a2f25)))  // --panel-border
+    static let rowBorder = look(amber: (hex(0xefe7d8), hex(0x2c1a0f)), espresso: (hex(0xefe7d8), hex(0x2e251d)))  // --row-border
+    static let qopen = look(amber: (hex(0xfbf7ef), hex(0x28170d)), espresso: (hex(0xfbf7ef), hex(0x2a2119)))  // --qopen
+    static let accent = look(amber: (hex(0xa8481a), hex(0xf29a45)), espresso: (hex(0x89662d), hex(0xd9b06a)))  // --accent
+    static let onAccent = look(amber: (hex(0xffffff), hex(0x2a1206)), espresso: (hex(0xffffff), hex(0x17120e)))  // --on-accent
+    static let btnBorder = look(amber: (hex(0xa87c62), hex(0x8a6244)), espresso: (hex(0xa08a66), hex(0x7a6650)))  // --btn-border
+    static let btnBg = look(amber: (hex(0xffffff), hex(0x22140c)), espresso: (hex(0xffffff), hex(0x221b15)))  // --btn-bg
+    static let runBg = look(amber: (hex(0x22140c), hex(0x22140c)), espresso: (hex(0x2b211a), hex(0x2f241b)))  // --run-bg
+    static let runBorder = look(amber: (hex(0x22140c), hex(0x5a3620)), espresso: (hex(0x2b211a), hex(0x7a6650)))  // --run-border
+    static let runTitle = look(amber: (hex(0xf6e7d6), hex(0xf6e7d6)), espresso: (hex(0xf2ebe0), hex(0xf2ebe0)))  // --run-title
+    static let runSub = look(amber: (hex(0xc0a189), hex(0xc0a189)), espresso: (hex(0xbbae9a), hex(0xc4b6a1)))  // --run-sub
+    static let runOpen = look(amber: (hex(0xf6b46e), hex(0xf6b46e)), espresso: (hex(0xe2c58f), hex(0xe6c78f)))  // --run-open
+    static let runCount = look(amber: (hex(0xf29a45), hex(0xf29a45)), espresso: (hex(0xc9a86e), hex(0xe6c78f)))  // --run-count
+    static let runLine = look(amber: (hex(0xffbe8c, 0.13), hex(0xffbe8c, 0.1)), espresso: (hex(0xc9a86e, 0.20), hex(0xe6c78f, 0.18)))  // --run-line
+    static let ok = look(amber: (hex(0x1f6b3d), hex(0x6ccf8f)), espresso: (hex(0x1f6b3d), hex(0x6ccf8f)))  // --ok, unchanged
+    static let suggBg = look(amber: (hex(0xfbf7ef), hex(0x28170d)), espresso: (hex(0xfbf7ef), hex(0x1f1813)))  // role: --qopen
+    static let suggBorder = look(amber: (hex(0xa87c62), hex(0x8a6244)), espresso: (hex(0x9c8460), hex(0x7a6650)))  // role: --btn-border
+    static let suggSrc = look(amber: (hex(0x4e4a44), hex(0xc0a189)), espresso: (hex(0x4e4a44), hex(0xc4b6a1)))  // role: light kept, dark --sub
+    static let suggLine = look(amber: (hex(0xefe7d8), hex(0x2c1a0f)), espresso: (hex(0xe6dccb), hex(0x3a2f25)))  // role: --row-border
+    static let cardBg = look(amber: (hex(0xfffdf9), hex(0x22140c)), espresso: (hex(0xfffdf9), hex(0x1f1813)))  // role: light kept, dark --panel
+    static let cardFade = look(amber: (hex(0xffffff), hex(0x22140c)), espresso: (hex(0xffffff), hex(0x221b15)))  // role: --panel
+    static let cardFadeA = look(amber: (hex(0xffffff, 0.55), hex(0x22140c, 0.6)), espresso: (hex(0xffffff, 0.55), hex(0x221b15, 0.6)))  // role: --panel, same alphas
+    static let cardFadeB = look(amber: (hex(0xffffff, 0), hex(0x22140c, 0)), espresso: (hex(0xffffff, 0), hex(0x221b15, 0)))  // role: --panel, clear
+    static let dot = look(amber: (hex(0xa8481a, 0.26), hex(0xf29a45, 0.2)), espresso: (hex(0x89662d, 0.26), hex(0xd9b06a, 0.20)))  // role: --accent, same alphas
+    static let cardFoot = look(amber: (hex(0x57534d), hex(0xc0a189)), espresso: (hex(0x57534d), hex(0xb3a796)))  // role: light kept, dark --sub
+    static let hotBorder = look(amber: (hex(0xe7c9a5), hex(0x5a3620)), espresso: (hex(0xe7c9a5), hex(0x6b4a2e)))  // role: light kept, dark --run-border
+    /// 0.5.402: the rail's COS mark. Amber: F1's final mark colours (COORD 2026-11-16 23:05: #c06230 light, #d3773d dark);
+    /// Espresso: ink, as before.
+    static let mark = look(amber: (hex(0xc06230), hex(0xd3773d)), espresso: (hex(0x1f1712), hex(0xefe7dc)))  // mark files
+    static let kbdBorder = look(amber: (hex(0xd8ccb6), hex(0x4a2e1c)), espresso: (hex(0xd8ccb6), hex(0x4a3d30)))  // --kbd-border
     /// Settings hub: the Advanced disclosure and its rows (design/settings-hub, `.adv`).
-    static let hubAdvancedBg = pair(0xfbf7ef, 0x1c1611)
+    static let hubAdvancedBg = look(amber: (hex(0xfbf7ef), hex(0x28170d)), espresso: (hex(0xfbf7ef), hex(0x1c1611)))  // role: --qopen
     static let pulse = Color(nsColor: hex(0x7fd19b))
 
     /// Badge fill and words by platform (spelled words, never monograms).
@@ -9530,7 +9538,7 @@ extension ActivityWindow {
                     Text("Control").font(COSType.display(20, weight: .medium)).foregroundStyle(TodayInk.ink)
                 } else {
                     Image(nsImage: COSBrand.svg("COSMark")).renderingMode(.template).resizable().scaledToFit()
-                        .frame(width: 22, height: 24).foregroundStyle(TodayInk.ink).accessibilityHidden(true)
+                        .frame(width: 22, height: 24).foregroundStyle(TodayInk.mark).accessibilityHidden(true)
                 }
             }
             .padding(mode == .full ? EdgeInsets(top: 4, leading: 12, bottom: 18, trailing: 12) : EdgeInsets(top: 0, leading: 0, bottom: 14, trailing: 0))

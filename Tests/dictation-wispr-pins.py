@@ -332,7 +332,8 @@ need("DictationListeningPill(pill: dictation.pill, meter: dictation.meter, float
      "the pet's slot must mount the inline listening pill")
 pills = pet[pet.index("private func pillsRow("):pet.index("private func ledgerPill(")]
 dictated = pills[pills.index("label: DictationHistory.pillLabel") - 400:]
-need("if !dictation.recent.isEmpty {" in dictated and "dictation.toggleRecent()" in dictated and "COSPalette.gold" in dictated,
+# 0.5.402: the pet keeps the fixed gotcos.com gold in every look (lead 2026-11-16 23:4x: the pets stay as they are).
+need("if !dictation.recent.isEmpty {" in dictated and "dictation.toggleRecent()" in dictated and "COSPalette.espressoGold" in dictated,
      "the DICTATIONS pill (gold) shows only once something was dictated, and opens the latest dictations")
 need("label: DictationHistory.pillLabel, count: nil," in dictated and "recent.count" not in dictated and '"DICTATED' not in pet,
      "the DICTATIONS pill never counts (Miles 21:40: a count can become arbitrarily large)")

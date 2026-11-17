@@ -3640,7 +3640,7 @@ struct WorkCardFilesSection: View {
     }
 
     private func tag(_ text: String, filled: Bool) -> some View {
-        Text(text).font(COSType.mono(9.5, weight: .semibold)).foregroundStyle(filled ? COSPalette.ink : COSPalette.muted)
+        Text(text).font(COSType.mono(9.5, weight: .semibold)).foregroundStyle(filled ? COSPalette.onGold : COSPalette.muted)
             .padding(.horizontal, 5).padding(.vertical, 1)
             .background(filled ? COSPalette.gold : .clear, in: RoundedRectangle(cornerRadius: 4))
             .overlay(RoundedRectangle(cornerRadius: 4).stroke(filled ? COSPalette.gold : COSPalette.line))

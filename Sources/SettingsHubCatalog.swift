@@ -127,7 +127,7 @@ struct SettingsHubItem: Identifiable, Equatable, Sendable {
 
 enum SettingsHubCatalog {
     static let groups: [SettingsHubGroup] = [
-        .init(id: "general.app", category: .general, title: "App", blurb: "Login, Dock, shortcut and time format."),
+        .init(id: "general.app", category: .general, title: "App", blurb: "Login, Dock, shortcut, time format and look."),
         .init(id: "general.home", category: .general, title: "Activity home", blurb: "How Activity opens and what Today does."),
         .init(id: "general.guide", category: .general, title: "Setup guide", blurb: "Step-by-step setup and the Finish setup card."),
         .init(id: "ai.apps", category: .ai, title: "Your AI apps", blurb: "Claude Code, Codex and Cursor on this Mac."),
@@ -249,6 +249,8 @@ enum SettingsHubCatalog {
               keywords: ["notification", "notifications", "banner", "interrupt"]),
         .init("HUB-CL", "Use classic Settings", "Show the earlier one-page Settings in Activity.", old: "", group: "general.app", advanced: true, mount: .group,
               keywords: ["classic", "old settings", "rollback", "one page"]),
+        // 0.5.402 (Miles 2026-11-16 23:39): Amber is the default look, Espresso the earlier one. Kept on this Mac only.
+        .init("HUB-LK", "Look", "Amber is the default. Espresso is the earlier look. Kept on this Mac only.", old: "", group: "general.app", advanced: false, mount: .group, keywords: ["look", "theme", "amber", "espresso", "colour", "color"]),
         // 0.5.362 (server API v3, live cues modes): the cue mode, grounding and the general cue limits. They show only for a server
         // that answers API v3, and the six limits only while the mode searches the web. Added here, not to the inventory.
         .init("HUB-CM", "Cue mode", "Focused, General or All. General and All search the web for public context and need Public topics on.", old: "", group: "meetings.cues",

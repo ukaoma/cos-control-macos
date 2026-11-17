@@ -297,7 +297,7 @@ private struct COSMarkdownList: View {
                 if checked {
                     Image(systemName: "checkmark")
                         .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(COSPalette.ink)
+                        .foregroundStyle(COSPalette.onGold)
                 }
             }
             .frame(width: 13, height: 13)

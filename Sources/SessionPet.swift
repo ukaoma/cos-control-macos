@@ -779,7 +779,7 @@ private struct SessionPetRoot: View {
             // 0.5.316 (Miles 15:55): only while something finished is listed or its list is open (showsDonePill).
             if ledger.showsDonePill(listOpen: model.petCompletionsExpanded) {
                 ledgerPill(
-                    dot: COSPalette.gold, label: "DONE", count: ledger.done,
+                    dot: COSPalette.espressoGold, label: "DONE", count: ledger.done,
                     enabled: ledger.done > 0 || model.petCompletionsExpanded, open: model.petCompletionsExpanded, index: 1
                 ) {
                     model.petCompletionsExpanded.toggle()
@@ -809,7 +809,7 @@ private struct SessionPetRoot: View {
             // the history and never counts it; a count "can become just arbitrarily large".
             if !dictation.recent.isEmpty {
                 ledgerPill(
-                    dot: COSPalette.gold, label: DictationHistory.pillLabel, count: nil,
+                    dot: COSPalette.espressoGold, label: DictationHistory.pillLabel, count: nil,
                     enabled: true, open: dictation.listRoute != nil, index: 3
                 ) {
                     model.petExpanded = false
@@ -867,7 +867,7 @@ private struct SessionPetRoot: View {
         switch kind {
         case .waiting: COSPalette.amber
         case .running: COSPalette.green
-        case .done: COSPalette.gold
+        case .done: COSPalette.espressoGold
         }
     }
 
@@ -1332,7 +1332,7 @@ private struct SessionPetRoot: View {
                         title: row.isScheduledJob ? row.runsLabel() : (row.summary.isEmpty ? "Finished" : row.summary),
                         mark: PetProvider.mark(row.provider),
                         markTint: providerTint(row.provider),
-                        tint: COSPalette.gold,
+                        tint: COSPalette.espressoGold,
                         age: PetCompletion.compactAge(row.finishedAt),
                         workspace: slotSecondLine(for: row),
                         breathing: false,
@@ -1554,7 +1554,7 @@ private struct SessionPetRoot: View {
                         .padding(.horizontal, size.length(9))
                         .padding(.vertical, size.length(5))
                         .background(
-                            (accepted ? COSPalette.gold.opacity(0.18) : COSPalette.raised),
+                            (accepted ? COSPalette.espressoGold.opacity(0.18) : COSPalette.raised),
                             in: RoundedRectangle(cornerRadius: size.length(9), style: .continuous)
                         )
                 }
@@ -1577,7 +1577,7 @@ private struct SessionPetRoot: View {
                     .overlay(
                         RoundedRectangle(cornerRadius: size.length(10), style: .continuous)
                             .stroke(model.petEditingTurn != nil ? COSPalette.amber
-                                    : composerFocused ? COSPalette.gold.opacity(0.7) : COSPalette.line, lineWidth: 1)
+                                    : composerFocused ? COSPalette.espressoGold.opacity(0.7) : COSPalette.line, lineWidth: 1)
                     )
                     .help(model.petEditingTurn == nil
                           ? "Return sends. Option-Return starts a new line. Escape closes."
@@ -1621,7 +1621,7 @@ private struct SessionPetRoot: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: size.length(12), style: .continuous)
-                .stroke(accepted ? COSPalette.gold : COSPalette.line, lineWidth: accepted ? 1.5 : 1)
+                .stroke(accepted ? COSPalette.espressoGold : COSPalette.line, lineWidth: accepted ? 1.5 : 1)
         )
         .animation(reduceMotion ? nil : .easeOut(duration: 0.28), value: model.petSentText)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: accepted)
@@ -1781,7 +1781,7 @@ private struct SessionPetRoot: View {
     private func sendPlane(blocked: Bool) -> some View {
         let draft = model.petComposeDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let ready = !draft.isEmpty && !blocked
-        let fill: Color = ready ? COSPalette.gold : COSPalette.card
+        let fill: Color = ready ? COSPalette.espressoGold : COSPalette.card
         let edge: Color = ready ? Color.clear : COSPalette.line
         let ink: Color = ready ? COSPalette.ink : Color.secondary
         return Button { model.sendPetMessage() } label: {
@@ -1977,7 +1977,7 @@ extension SessionPetRoot {
             case .recent:
                 // The latest 10, then a way to all of them (0.5.312). No count: the history can be long.
                 HStack(spacing: size.length(5)) {
-                    Circle().fill(COSPalette.gold).frame(width: size.length(6), height: size.length(6))
+                    Circle().fill(COSPalette.espressoGold).frame(width: size.length(6), height: size.length(6))
                     Text("LATEST DICTATIONS").font(COSType.mono(size.typeSize(8), weight: .bold)).kerning(0.5).foregroundStyle(.secondary)
                     Spacer(minLength: 0)
                 }
@@ -2080,7 +2080,7 @@ extension SessionPetRoot {
             .buttonStyle(.plain)
             .help("Back")
             .accessibilityLabel("Back")
-            Circle().fill(COSPalette.gold).frame(width: size.length(6), height: size.length(6))
+            Circle().fill(COSPalette.espressoGold).frame(width: size.length(6), height: size.length(6))
             Text(record.map { label + " · " + DictionaryLabels.when($0.createdAt, now: Date()).uppercased() } ?? label)
                 .font(COSType.mono(size.typeSize(8), weight: .bold))
                 .kerning(0.5)

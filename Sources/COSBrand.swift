@@ -273,7 +273,7 @@ struct COSIconButtonStyle: ButtonStyle {
             configuration.label
                 .labelStyle(COSLabelStyle())
                 .font(.system(size: max(7, size * 0.40), weight: .semibold))
-                .foregroundStyle(prominent ? COSPalette.ink : (hot ? COSPalette.accent : COSPalette.muted))
+                .foregroundStyle(prominent ? COSPalette.onGold : (hot ? COSPalette.accent : COSPalette.muted))
                 .frame(width: size, height: size)
                 .background(Circle().fill(prominent
                     ? COSPalette.gold.opacity(configuration.isPressed ? 0.8 : 1)
@@ -293,7 +293,7 @@ struct COSNewPill: View {
         Text("NEW")
             .font(COSType.mono(8.5, weight: .bold))
             .tracking(0.8)
-            .foregroundStyle(COSPalette.ink)
+            .foregroundStyle(COSPalette.onGold)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(Capsule().fill(COSPalette.gold))
@@ -308,7 +308,7 @@ struct COSPrimaryButtonStyle: ButtonStyle {
         configuration.label
             .labelStyle(COSLabelStyle())
             .font(COSType.body(11.5, weight: .semibold))
-            .foregroundStyle(COSPalette.ink)
+            .foregroundStyle(COSPalette.onGold)
             .padding(.horizontal, 12)
             .padding(.vertical, 5)
             .background(COSPalette.gold.opacity(configuration.isPressed ? 0.8 : 1))
@@ -1198,7 +1198,7 @@ struct COSSwitchTrack: View {
                 .overlay(Capsule().stroke(isOn ? Color.clear : COSPalette.line, lineWidth: 1))
                 .frame(width: 30, height: 17)
             Circle()
-                .fill(isOn ? COSPalette.ink : COSPalette.muted)
+                .fill(isOn ? COSPalette.onGold : COSPalette.muted)
                 .frame(width: 13, height: 13)
                 .padding(2)
         }
@@ -1254,7 +1254,7 @@ struct COSCheckBox: View {
                     .stroke(isOn ? Color.clear : COSPalette.muted.opacity(0.6), lineWidth: 1))
                 .frame(width: 14, height: 14)
             if isOn {
-                Image(systemName: "checkmark").font(.system(size: 8.5, weight: .heavy)).foregroundStyle(COSPalette.ink)
+                Image(systemName: "checkmark").font(.system(size: 8.5, weight: .heavy)).foregroundStyle(COSPalette.onGold)
             }
         }
         .frame(width: 14, height: 14)
@@ -1279,7 +1279,7 @@ struct COSChipToggleStyle: ToggleStyle {
             let on = configuration.isOn
             configuration.label
                 .font(COSType.body(11, weight: on ? .semibold : .medium))
-                .foregroundStyle(on ? COSPalette.ink : (hovered && isEnabled ? COSPalette.accent : COSPalette.muted))
+                .foregroundStyle(on ? COSPalette.onGold : (hovered && isEnabled ? COSPalette.accent : COSPalette.muted))
                 .lineLimit(1)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 4)
