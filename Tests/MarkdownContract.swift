@@ -24,6 +24,7 @@ struct MarkdownContract {
         edges()
         messageAnswer()
         webLinksOnly()
+        controlRoutes()
         streaming()
         cacheEviction()
 
@@ -273,6 +274,76 @@ struct MarkdownContract {
         expect(String(bare.characters).hasSuffix("best-pick-in-version-7-1/"), "[bare url] a bare URL is kept verbatim")
         expect(links(bare) == [URL(string: "https://allthings.how/genshin-impact-limited-5-star-selector-best-pick-in-version-7-1/")!], "[bare url] a bare https URL links to itself: \(links(bare))")
         expect(links(COSMarkdownParser.inline("see www.example.com/x")).allSatisfy(COSMarkdownParser.opensAsWebLink), "[bare url] a www autolink is a web link or none")
+    }
+
+    /// 0.5.403 (Miles 2026-11-17 08:29, "a link to the live call"): X1's cos-route grammar v1, byte for byte, and the
+    /// COS chat's opt-in. A route is a place in the app; the link is rebuilt from its parts and shows its own label.
+    static func controlRoutes() {
+        let id = "meeting_1794922309110_r2kmmh"
+        let routeURL = URL(string: "cos-route:meetings/live/" + id)!
+        // The grammar: ^meetings/live/meeting_[A-Za-z0-9_-]{1,89}$
+        expect(ControlRoute.route("meetings/live/" + id) == .liveMeeting(id), "[route] his meeting id parses")
+        expect(ControlRoute.route("meetings/live/meeting_" + String(repeating: "a", count: 89)) != nil, "[route] an 89-byte id tail parses")
+        expect(ControlRoute.route("meetings/live/meeting_a-B_9") == .liveMeeting("meeting_a-B_9"), "[route] letters, digits, - and _ parse")
+        for bad in ["meetings/live/meeting_", "meetings/live/meeting_" + String(repeating: "a", count: 90), "meetings/live/session_abc",
+                    "Meetings/live/meeting_abc", "meetings/Live/meeting_abc", "meetings/live/MEETING_abc", "meetings/live/meeting_abc/",
+                    "meetings/live/meeting_abc?x=1", "meetings/live/meeting_abc#top", "meetings/live/meeting_a%62c", "meetings/live/meeting_a.b",
+                    "meetings/live/meeting_a b", "meetings/live/meeting_é", "meetings/live/meeting_abc/extra", "meetings/live/../meeting_abc",
+                    "/meetings/live/meeting_abc", "meetings/meeting_abc", "work/meeting_abc/start", "work/meeting_abc/edit",
+                    "speakers/review/meeting_abc", "settings", "sessions/claude/meeting_abc", "messages/cos", ""] {
+            expect(ControlRoute.route(bad) == nil, "[route] refused: \(bad)")
+        }
+        expect(ControlRoute.parse(routeURL) == .liveMeeting(id), "[route link] cos-route: plus the route parses")
+        for bad in ["COS-ROUTE:meetings/live/" + id, "cos-route://meetings/live/" + id, "cos-routes:meetings/live/" + id,
+                    "https://example.com/meetings/live/" + id, "cos-route:meetings/live/" + id + "?x=1"] {
+            expect(URL(string: bad).map(ControlRoute.parse) ?? nil == nil, "[route link] refused: \(bad)")
+        }
+        expect(ControlRoute.liveMeeting(id).url == routeURL && ControlRoute.liveMeeting(id).label == "Open the live meeting",
+               "[route link] the link is rebuilt from the parts and the label is fixed")
+
+        // The COS chat (routes: true): one link with the fixed label, the model's words dropped, the rest kept.
+        let token = "Here it is: [the live call](cos-route:meetings/live/\(id)). Ask me more."
+        let chat = COSMarkdownParser.inline(token, routes: true)
+        expect(String(chat.characters) == "Here it is: Open the live meeting. Ask me more.", "[chat] the label replaces the model's words: \(String(chat.characters))")
+        expect(links(chat) == [routeURL], "[chat] exactly one route link, rebuilt: \(links(chat))")
+        let styled = COSMarkdownParser.inline("[**Open** it now](cos-route:meetings/live/\(id))", routes: true)
+        expect(String(styled.characters) == "Open the live meeting" && Set(links(styled)) == [routeURL], "[chat] a link over several runs is one label: \(String(styled.characters))")
+        // Everywhere else (the default): the words, no link; exactly as before 0.5.403.
+        let elsewhere = COSMarkdownParser.inline(token)
+        expect(String(elsewhere.characters) == "Here it is: the live call. Ask me more." && links(elsewhere).isEmpty, "[elsewhere] a route keeps its words and no link outside the COS chat: \(links(elsewhere))")
+        // A bad route in the chat: the words, no link. Inside code: literal.
+        let bad = COSMarkdownParser.inline("[start it](cos-route:work/meeting_abc/start)", routes: true)
+        expect(String(bad.characters) == "start it" && links(bad).isEmpty, "[chat] an unknown or acting route keeps its words and no link")
+        let code = COSMarkdownParser.inline("Type `[x](cos-route:meetings/live/\(id))` to link it.", routes: true)
+        expect(links(code).isEmpty && String(code.characters).contains("[x](cos-route:meetings/live/\(id))"), "[chat] inside code the token stays literal: \(String(code.characters))")
+        // Web links in the chat are untouched.
+        let web = COSMarkdownParser.inline("[docs](https://gotcos.com/control/) and [x](cos-route:meetings/live/\(id))", routes: true)
+        expect(links(web) == [URL(string: "https://gotcos.com/control/")!, routeURL] && String(web.characters) == "docs and Open the live meeting", "[chat] a web link stays a web link beside a route: \(links(web))")
+
+        // An older server's raw reply: this server's own Control Web address for the route, only with selfAPI.
+        let api = "http://127.0.0.1:3141"
+        for own in ["http://127.0.0.1:3141/control#/meetings/live/\(id)", "http://localhost:3141/control#/meetings/live/\(id)",
+                    "https://127.0.0.1:3143/control#/meetings/live/\(id)", "http://[::1]:3141/control#/meetings/live/\(id)",
+                    "http://LOCALHOST:3141/control/#/meetings/live/\(id)"] {
+            let runs = COSMarkdownParser.inline("[link](\(own))", routes: true, selfAPI: api)
+            expect(links(runs) == [routeURL] && String(runs.characters) == "Open the live meeting", "[self url] taken as the route: \(own) gave \(links(runs))")
+        }
+        let bare = COSMarkdownParser.inline("Open http://127.0.0.1:3141/control#/meetings/live/\(id) on the Mac.", routes: true, selfAPI: api)
+        expect(links(bare) == [routeURL], "[self url] a bare self URL (autolinked) is taken as the route: \(links(bare))")
+        expect(ControlRoute.parseSelf(URL(string: "http://100.64.0.7:3141/control#/meetings/live/\(id)")!, apiURL: "http://100.64.0.7:3141") == .liveMeeting(id),
+               "[self url] apiURL's own host counts")
+        for other in ["http://127.0.0.1:8080/control#/meetings/live/\(id)", "http://127.0.0.1.evil.example:3141/control#/meetings/live/\(id)",
+                      "http://evil.example:3141/control#/meetings/live/\(id)", "http://user@127.0.0.1:3141/control#/meetings/live/\(id)",
+                      "http://127.0.0.1:3141/control?token=abc#/meetings/live/\(id)", "http://127.0.0.1:3141/control#/work/\(id)/start",
+                      "http://127.0.0.1:3141/control/settings#/meetings/live/\(id)", "http://127.0.0.1/control#/meetings/live/\(id)",
+                      "http://127.0.0.1:3141/control#meetings/live/\(id)", "ftp://127.0.0.1:3141/control#/meetings/live/\(id)",
+                      "http://127.0.0.1:3141/control#/meetings/live/\(id)%2F"] {
+            expect(URL(string: other).map { ControlRoute.parseSelf($0, apiURL: api) } ?? nil == nil, "[self url] not this server's own route: \(other)")
+        }
+        let notSelf = COSMarkdownParser.inline("[link](http://127.0.0.1:8080/control#/meetings/live/\(id))", routes: true, selfAPI: api)
+        expect(links(notSelf) == [URL(string: "http://127.0.0.1:8080/control#/meetings/live/\(id)")!] && String(notSelf.characters) == "link", "[self url] any other web link stays as it was")
+        let noAPI = COSMarkdownParser.inline("[link](http://127.0.0.1:3141/control#/meetings/live/\(id))", routes: true)
+        expect(links(noAPI) == [URL(string: "http://127.0.0.1:3141/control#/meetings/live/\(id)")!], "[self url] without selfAPI a self URL is an ordinary web link")
     }
 
     /// The live badge: a turn redraws as its answer streams in, so every prefix of the
