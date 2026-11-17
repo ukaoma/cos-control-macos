@@ -1118,6 +1118,19 @@ MUTANTS += [
     ("plan: a second read while one is in flight", "{ !offscreen && !loading }", "{ !offscreen }", "plan: one read at a time, none offscreen", CORE),
     ("plan: an offscreen render reads", "{ !offscreen && !loading }", "{ !loading }", "plan: one read at a time, none offscreen", CORE),
     ("plan: whole-second times only", "return f.date(from: iso) ?? ISO8601DateFormatter().date(from: iso)", "return ISO8601DateFormatter().date(from: iso)", "plan: the read time in his time zone", CORE),
+    # 0.5.402 (Miles 2026-11-17: a 10:50 PM pause shown as current at 6:55 AM): read days, the ended pause, the rows' schema.
+    ("plan: no yesterday", 'if days == 1 { return "yesterday \\(time)" }', 'if days == 1 { return time }', "plan: yesterday", CORE),
+    ("plan: every read looks like today", "if days == 0 { return time }", "if days >= 0 { return time }", "plan: yesterday", CORE),
+    ("plan: weekday and date confused", 'f.dateFormat = days > 1 && days < 7 ? "EEE" : "MMM d,"', 'f.dateFormat = "MMM d,"', "plan: this week names the weekday", CORE),
+    ("plan: an ended pause stays current", "guard let iso = line.until, let end = parse(iso), end <= now else { return line }", "guard let iso = line.until, let end = parse(iso), end <= now, false else { return line }", "plan: an ended pause reads Pause over", CORE),
+    ("plan: a pause ends only after its until", "end <= now else { return line }", "end < now else { return line }", "plan: a pause ends at its until, not after", CORE),
+    ("plan: an ended limit reads as a pause", 'let what = line.state == "limit" ? "limit" : "pause"', 'let what = "pause"', "plan: an ended limit reads Limit over", CORE),
+    ("plan: an ended line keeps its number", "state: \"not_read\", usedPct: nil, gonePct: nil, windowWords: line.windowWords,", "state: \"not_read\", usedPct: line.usedPct, gonePct: nil, windowWords: line.windowWords,", "plan: an ended pause reads Pause over", CORE),
+    ("plan: an ended line keeps its estimate", "readAt: line.readAt, estimate: nil, until: line.until)", "readAt: line.readAt, estimate: line.estimate, until: line.until)", "plan: an ended limit reads Limit over", CORE),
+    ("plan: the closed row's words stay stale", 'others: rest.isEmpty ? "" : rest.joined(separator: ". ") + ".", lines: lines)', "others: pane.others, lines: lines)", "plan: the closed row's words and the estimates follow the ended lines", CORE),
+    ("plan: a past end schedules a wake", ".filter { $0 > now }.min()", ".min()", "plan: one wake at the next end ahead; none for an end already past", CORE),
+    ("plan: a failed read forgets its rows", "return (self.schema(pane) ?? schema ?? defaultSchema).map {", "return defaultSchema.map {", "plan: a failed read after an older server's answer keeps its three rows, numbers hidden", CORE),
+    ("plan: the old three rows by default", '("claude", "Claude CLI"), ("claude_desktop", "Claude Desktop"), ("codex", "Codex"), ("cursor", "Cursor")]', '("claude", "Claude"), ("codex", "Codex"), ("cursor", "Cursor")]', "plan: before any read, server 7.0.54's four rows", CORE),
 ]
 
 # Regular expressions over the names, several with | to run in that order, for when the compile lock is busy and only some can run.

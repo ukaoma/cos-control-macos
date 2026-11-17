@@ -3186,6 +3186,8 @@ struct PlanLine: Codable, Equatable, Identifiable {
     let quiet: String
     let readAt: String?
     let estimate: PlanEstimate?
+    /// Server 7.0.54+: when the pause or limit these words describe ends (ISO). Absent from older servers.
+    var until: String? = nil
     var id: String { provider }
     /// Only a stated reading draws a ruler, whatever the server sends: a failed, paused, ended, missing or Cursor line never
     /// does, even with a number, so it can never look like 0% (or any share) used. The web pane holds the same rule.
@@ -3208,11 +3210,44 @@ enum PlanRulerPresentation {
     static let failedWords = "Plan use could not be read. Refresh to try again."
     static let readingWords = "Reading…"
     static func closest(_ pane: PlanPane) -> PlanLine? { pane.closest.flatMap { id in pane.lines.first { $0.provider == id } } }
-    /// "Read 10:03 AM." Nil while reading or before the first read.
-    static func readWords(_ pane: PlanPane?, loading: Bool, timeZone: TimeZone = .current) -> String? {
+    /// "Read 10:03 AM." today, "Read yesterday 10:50 PM.", "Read Mon 10:50 PM." this week, else "Read Nov 10, 10:50 PM."
+    /// (0.5.402, Miles 2026-11-17: a kept reading must not pass as today's). Nil while reading or before the first read.
+    static func readWords(_ pane: PlanPane?, loading: Bool, timeZone: TimeZone = .current, now: Date = Date()) -> String? {
         guard !loading, let iso = pane?.readAt, let date = parse(iso) else { return nil }
+        return "Read \(when(date, now: now, timeZone: timeZone))."
+    }
+    /// A time with its day, in the Mac's own words: "10:03 AM", "yesterday 10:50 PM", "Mon 10:50 PM", "Nov 10, 10:50 PM".
+    static func when(_ date: Date, now: Date, timeZone: TimeZone = .current) -> String {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = timeZone
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = timeZone; f.dateFormat = "h:mm a"
-        return "Read \(f.string(from: date))."
+        let time = f.string(from: date)
+        let days = cal.dateComponents([.day], from: cal.startOfDay(for: date), to: cal.startOfDay(for: now)).day ?? 0
+        if days == 0 { return time }
+        if days == 1 { return "yesterday \(time)" }
+        f.dateFormat = days > 1 && days < 7 ? "EEE" : "MMM d,"
+        return "\(f.string(from: date)) \(time)"
+    }
+    /// A pause or limit whose `until` has passed is not current (Control showed "Paused until 11:50 PM" at 6:55 the next
+    /// morning, 2026-11-17): its words say it is over, and it shows no number, ruler or estimate. Control Web does the same.
+    static func current(_ line: PlanLine, now: Date, timeZone: TimeZone = .current) -> PlanLine {
+        guard let iso = line.until, let end = parse(iso), end <= now else { return line }
+        let what = line.state == "limit" ? "limit" : "pause"
+        let over = what == "limit" ? "Limit over" : "Pause over"
+        return PlanLine(provider: line.provider, name: line.name, state: "not_read", usedPct: nil, gonePct: nil, windowWords: line.windowWords,
+                        short: over, shortLong: "\(over). Refresh to read", long: "The \(what) ended at \(when(end, now: now, timeZone: timeZone)). Refresh to read it again.",
+                        quiet: "\(line.name): \(what) over", readAt: line.readAt, estimate: nil, until: line.until)
+    }
+    /// The whole pane as it stands now: every line through current(); the closed row's quiet words rebuilt when one ended.
+    static func current(_ pane: PlanPane, now: Date, timeZone: TimeZone = .current) -> PlanPane {
+        let lines = pane.lines.map { current($0, now: now, timeZone: timeZone) }
+        guard lines != pane.lines else { return pane }
+        let rest = lines.filter { $0.provider != pane.closest }.map(\.quiet)
+        return PlanPane(protocolVersion: pane.protocolVersion, now: pane.now, readAt: pane.readAt, closest: pane.closest,
+                        others: rest.isEmpty ? "" : rest.joined(separator: ". ") + ".", lines: lines)
+    }
+    /// The earliest pause or limit end still ahead: when a visible page should read again (one wake, never a poll).
+    static func nextEnd(_ pane: PlanPane?, now: Date) -> Date? {
+        (pane?.lines ?? []).compactMap { $0.until.flatMap(parse) }.filter { $0 > now }.min()
     }
     /// The open state's estimate block: every estimate the server gave, or why there is none. Never a number of our own.
     static func estimates(_ pane: PlanPane?, loading: Bool) -> [String] {
@@ -3220,10 +3255,15 @@ enum PlanRulerPresentation {
         if !given.isEmpty { return given }
         return [loading ? "No estimate: reading." : "No estimate: no plan is far enough into its week to project."]
     }
-    /// The open rows: the server's lines, or one quiet row per tool while reading (numbers hidden, same rows).
-    static func rows(_ pane: PlanPane?, loading: Bool) -> [PlanLine] {
+    /// Server 7.0.54's rows, used before any pane has been read. After one, the last pane's own rows are kept.
+    static let defaultSchema: [(String, String)] = [("claude", "Claude CLI"), ("claude_desktop", "Claude Desktop"), ("codex", "Codex"), ("cursor", "Cursor")]
+    /// A pane's row ids and names, so reading and a failed read keep the same rows (and height) with every number hidden.
+    static func schema(_ pane: PlanPane?) -> [(String, String)]? { pane.map { $0.lines.map { ($0.provider, $0.name) } } }
+    /// The open rows: the server's lines, or one quiet row per tool while reading or after a failed read (numbers hidden),
+    /// in the last known pane's rows (0.5.402: 7.0.54 sends four, older servers three), else the 7.0.54 rows.
+    static func rows(_ pane: PlanPane?, loading: Bool, schema: [(String, String)]? = nil) -> [PlanLine] {
         if let pane, !loading { return pane.lines }
-        return [("claude", "Claude"), ("codex", "Codex"), ("cursor", "Cursor")].map {
+        return (self.schema(pane) ?? schema ?? defaultSchema).map {
             PlanLine(provider: $0.0, name: $0.1, state: loading ? "reading" : "not_read", usedPct: nil, gonePct: nil, windowWords: "", short: "", shortLong: "",
                      long: loading ? readingWords : "Not read.", quiet: "", readAt: nil, estimate: nil)
         }

@@ -188,8 +188,14 @@ PINS = [
     ("the plan ruler sits at the top of Usage, under the filters",
      lambda t: once(t[VIEW], "filterRow\n                PlanRulerView(plan: plan, narrow: narrow)"),
      VIEW, "                PlanRulerView(plan: plan, narrow: narrow).padding(.top, 10)\n", ""),
-    ("opening Usage asks for the plan plainly (the server re-reads only a reading over 10 minutes old)",
-     lambda t: once(t[VIEW], ".task { await plan.load(refresh: false) }"), VIEW, ".task { await plan.load(refresh: false) }", ".task { await plan.load(refresh: true) }"),
+    # 0.5.402 (Miles 2026-11-17: Usage kept open overnight showed a 10:50 PM pause at 6:55 AM): Usage reads when it appears
+    # and when its window comes back into view, through the window watcher, never on a timer.
+    ("opening Usage, or its window coming back into view, goes through the window watcher",
+     lambda t: once(t[VIEW], ".background(TodayWindowWatcher { visible in plan.setVisible(visible) })"),
+     VIEW, ".background(TodayWindowWatcher { visible in plan.setVisible(visible) })", ".background(TodayWindowWatcher { _ in })"),
+    ("a hidden-to-visible change asks for the plan plainly, once (the server re-reads only a reading over 10 minutes old)",
+     lambda t: once(t[VIEW], "if !was { Task { await self.load(refresh: false) } }"),
+     VIEW, "if !was { Task { await self.load(refresh: false) } }", "if !was { Task { await self.load(refresh: true) } }"),
     ("the page Refresh asks for a fresh plan read",
      lambda t: once(t[ACTIVITY], "Task { await PlanRulerStore.shared.load(refresh: true) }"), ACTIVITY, "Task { await PlanRulerStore.shared.load(refresh: true) }\n", ""),
     ("only Usage's Refresh asks for the plan (not COS cost's, not the sessions list's)",

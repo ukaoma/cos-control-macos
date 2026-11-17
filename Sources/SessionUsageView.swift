@@ -392,7 +392,9 @@ struct SessionUsageView: View {
         .onChange(of: exportScope) { _, _ in exportStatus = nil }
         .task { if store.report == nil { await store.refresh(importNew: store.enabled) } }
         // Opening Usage reads the plan; the server re-reads only a reading over 10 minutes old (Miles 12:38, "When I open Usage").
-        .task { await plan.load(refresh: false) }
+        // 0.5.402: also when its window comes back into view (Usage kept open overnight showed a 10:50 PM pause at 6:55 AM).
+        // The window watcher reports each change; the store reads only on a hidden-to-visible change, never on a repeat.
+        .background(TodayWindowWatcher { visible in plan.setVisible(visible) })
     }
 
     private func inspectDay(_ day: String) {
@@ -2054,6 +2056,14 @@ final class PlanRulerStore: ObservableObject {
     }
     /// Offscreen renders set a pane and must not start the helper or write the choice.
     var offscreen = false
+    /// 0.5.402: the last pane's row ids and names, kept through a failed read so its rows (and height) stay the same.
+    var schema: [(String, String)]?
+    /// Whether the Usage page's window is on screen (TodayWindowWatcher). Reads happen on a hidden-to-visible change only.
+    private(set) var visible = false
+    /// One wake at the next pause or limit end while visible; never a repeating timer.
+    private var wake: Task<Void, Never>?
+    /// The clock, for the render harness.
+    var clock: @MainActor () -> Date = { Date() }
     typealias Reader = @MainActor @Sendable (_ refresh: Bool) async throws -> PlanPane
     private let read: Reader
     /// The app reads through the helper; the render harness passes its own reader to run load() itself.
@@ -2063,19 +2073,43 @@ final class PlanRulerStore: ObservableObject {
         guard result.ok else { throw HelperClientError.commandFailed(result.message) }
         return try JSONDecoder().decode(PlanPane.self, from: JSONEncoder().encode(result.details))
     }
+    /// A change of the Usage page's visibility. Hidden to visible reads once (the server decides whether its reading is old
+    /// enough to read again); a repeated "visible" does nothing; hidden cancels the wake.
+    func setVisible(_ now: Bool) {
+        guard !offscreen else { return }
+        let was = visible
+        visible = now
+        guard now else { wake?.cancel(); wake = nil; return }
+        if !was { Task { await self.load(refresh: false) } }
+    }
     func load(refresh: Bool) async {
         guard PlanRulerPresentation.shouldLoad(offscreen: offscreen, loading: loading) else { return }
         loading = true
-        defer { loading = false }
+        defer { loading = false; scheduleWake() }
         do {
-            pane = try await read(refresh)
+            let next = try await read(refresh)
+            pane = next
+            schema = PlanRulerPresentation.schema(next)
             failed = false
         } catch is CancellationError {
             return
         } catch {
-            // No numbers on a failed read: the page says so and keeps nothing from before.
+            // No numbers on a failed read: the page says so and keeps nothing from before but its rows.
             pane = nil
             failed = true
+        }
+    }
+    /// While visible, one wake just after the earliest pause or limit end ahead, then one ordinary read. A past end never
+    /// schedules anything, so an old answer cannot make it read in a loop.
+    private func scheduleWake() {
+        wake?.cancel(); wake = nil
+        guard visible, !offscreen, let end = PlanRulerPresentation.nextEnd(pane, now: clock()) else { return }
+        let delay = max(0, end.timeIntervalSince(clock())) + 1
+        wake = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled, let self, self.visible else { return }
+            self.wake = nil // handed over before the read, so the read's own scheduleWake cannot cancel this task
+            await self.load(refresh: false)
         }
     }
 }
@@ -2090,7 +2124,7 @@ struct PlanRulerView: View {
         } label: {
             summary
         }
-        .disclosureGroupStyle(PlanDisclosureStyle(refresh: { Task { await plan.load(refresh: true) } }, readWords: PlanRulerPresentation.readWords(plan.pane, loading: plan.loading), loading: plan.loading))
+        .disclosureGroupStyle(PlanDisclosureStyle(refresh: { Task { await plan.load(refresh: true) } }, readWords: PlanRulerPresentation.readWords(plan.pane, loading: plan.loading, now: plan.clock()), loading: plan.loading))
         .background(COSPalette.card, in: RoundedRectangle(cornerRadius: 9))
         .overlay(RoundedRectangle(cornerRadius: 9).stroke(COSPalette.line, lineWidth: 1))
     }
@@ -2119,7 +2153,8 @@ struct PlanRulerView: View {
     @ViewBuilder private var summary: some View {
         if plan.loading {
             Text(PlanRulerPresentation.readingWords).font(COSType.body(12.5)).foregroundStyle(COSPalette.subtle)
-        } else if let pane = plan.pane {
+        } else if let read = plan.pane {
+            let pane = PlanRulerPresentation.current(read, now: plan.clock())
             HStack(spacing: 12) {
                 if let top = PlanRulerPresentation.closest(pane) {
                     HStack(spacing: 8) {
@@ -2140,7 +2175,8 @@ struct PlanRulerView: View {
     }
 
     private var rows: some View {
-        let lines = PlanRulerPresentation.rows(plan.pane, loading: plan.loading)
+        let shown = plan.pane.map { PlanRulerPresentation.current($0, now: plan.clock()) }
+        let lines = PlanRulerPresentation.rows(shown, loading: plan.loading, schema: plan.schema)
         return VStack(alignment: .leading, spacing: 0) {
             Divider()
             ForEach(lines) { line in
@@ -2161,7 +2197,7 @@ struct PlanRulerView: View {
                 Divider()
             }
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(PlanRulerPresentation.estimates(plan.pane, loading: plan.loading), id: \.self) { text in
+                ForEach(PlanRulerPresentation.estimates(shown, loading: plan.loading), id: \.self) { text in
                     if text.hasPrefix("No estimate") {
                         Text(text).font(COSType.body(12)).foregroundStyle(COSPalette.subtle)
                     } else {

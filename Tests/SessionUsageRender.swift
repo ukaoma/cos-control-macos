@@ -16,6 +16,10 @@ import SwiftUI
         // Server 7.0.45 (lead 20:58): a Cursor line exactly as the server sends it, switched on. The Mac draws it with no
         // Mac change: it decodes, it is the closest, and it has a ruler.
         let cursorPane = try JSONDecoder().decode(PlanPane.self, from: Data(cursorFixture.utf8))
+        // 0.5.402: server 7.0.54's four rows (Claude CLI paused with an until, Claude Desktop, Codex, Cursor), from its code.
+        let fourPane = try JSONDecoder().decode(PlanPane.self, from: Data(fourFixture.utf8))
+        guard fourPane.lines.map(\.provider) == ["claude", "claude_desktop", "codex", "cursor"], fourPane.lines[0].until == "2026-11-17T13:50:00.000Z" else { fatalError("plan: the 7.0.54 fixture did not decode its rows and until") }
+        let fourNow = PlanRulerPresentation.parse("2026-11-17T13:15:00.000Z")!, fourAfter = PlanRulerPresentation.parse("2026-11-17T14:00:00.000Z")!
         guard cursorPane.closest == "cursor", let cursorTop = PlanRulerPresentation.closest(cursorPane), cursorTop.provider == "cursor", cursorTop.hasRuler,
               cursorTop.usedPct == 97, cursorPane.lines.filter(\.hasRuler).map(\.provider) == ["codex", "cursor"] else { fatalError("plan: the Cursor line did not draw") }
         PlanRulerStore.shared.offscreen = true
@@ -198,14 +202,17 @@ import SwiftUI
         var planHeights: [String: Int] = [:]
         for dark in [false, true] {
             for width in [1200.0, 760.0] {
-                for state in ["closed", "open", "failed", "reading", "contract-closed", "contract", "cursor-closed", "cursor"] {
+                for state in ["closed", "open", "failed", "reading", "contract-closed", "contract", "cursor-closed", "cursor", "four-closed", "four", "four-reading", "four-failed", "four-expired"] {
                     let plan = PlanRulerStore()
                     plan.offscreen = true
                     plan.open = !state.hasSuffix("closed")
                     // contract: a payload the server should never send (Claude failed, yet with 40% and named closest).
-                    plan.pane = state == "failed" ? nil : state.hasPrefix("contract") ? contractPane : state.hasPrefix("cursor") ? cursorPane : planPane
-                    plan.failed = state == "failed"
-                    plan.loading = state == "reading"
+                    plan.pane = state.hasSuffix("failed") ? nil : state.hasPrefix("contract") ? contractPane : state.hasPrefix("cursor") ? cursorPane : state.hasPrefix("four") ? fourPane : planPane
+                    // A failed read keeps the last pane's rows (0.5.402): three for the 7.0.53 answer, four for 7.0.54's.
+                    plan.schema = PlanRulerPresentation.schema(state.hasPrefix("four") ? fourPane : planPane)
+                    plan.clock = { state == "four-expired" ? fourAfter : fourNow }
+                    plan.failed = state.hasSuffix("failed")
+                    plan.loading = state.hasSuffix("reading")
                     let view = PlanRulerView(plan: plan, narrow: width < 944).padding(24).frame(width: width, alignment: .top).background(COSPalette.panel).cosControlTheme()
                     let host = NSHostingView(rootView: view)
                     let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: width, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
@@ -227,12 +234,18 @@ import SwiftUI
         }
         // A refresh never changes the height: reading and a failed read take the open height, closed is one row everywhere.
         let closed = Set(planHeights.filter { $0.key.hasSuffix("closed") }.values)
-        guard planHeights.count == 32, closed.count == 1, let closedHeight = closed.first else { fatalError("plan: closed heights differ \(planHeights)") }
+        guard planHeights.count == 52, closed.count == 1, let closedHeight = closed.first else { fatalError("plan: closed heights differ \(planHeights)") }
         for width in [1200, 760] { for theme in ["light", "dark"] {
             let open = planHeights["\(width) \(theme) open"]!
             guard ["failed", "reading", "contract"].allSatisfy({ planHeights["\(width) \(theme) \($0)"] == open }), open > closedHeight,
                   planHeights["\(width) \(theme) cursor"]! > closedHeight else {
                 fatalError("plan: \(width) \(theme) open, failed and reading differ \(planHeights)")
+            }
+            // 7.0.54's four rows: reading and a failed read keep all four (numbers hidden) at one height, taller than three.
+            let four = planHeights["\(width) \(theme) four-reading"]!
+            guard planHeights["\(width) \(theme) four-failed"] == four, four > planHeights["\(width) \(theme) reading"]!,
+                  planHeights["\(width) \(theme) four"]! >= four, planHeights["\(width) \(theme) four-expired"]! > closedHeight else {
+                fatalError("plan: \(width) \(theme) the four-row reading and failed heights differ \(planHeights)")
             }
         } }
         // Lead 13:44: the store itself, run here because this harness compiles the view. Two triggers while a read is in
@@ -270,9 +283,50 @@ import SwiftUI
         let deadline = Date().addingTimeInterval(10)
         while !probe.done && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         guard probe.done else { fatalError("plan: the store run did not finish") }
+        // 0.5.402 (Miles 2026-11-17, Usage kept open overnight showed a 10:50 PM pause at 6:55 AM): the window gate and the
+        // one wake, run on a live store. One read per hidden-to-visible change and none on a repeated "visible"; one read
+        // just after a pause ends while visible, none again without a new end, and none at all once hidden.
+        @MainActor final class VisProbe { var calls = 0; var withUntil = false; var done = false }
+        let vp = VisProbe()
+        let vis = PlanRulerStore(read: { _ in
+            vp.calls += 1
+            guard vp.withUntil else { return planPane }
+            var first = planPane.lines[0]
+            first.until = ISO8601DateFormatter().string(from: Date().addingTimeInterval(0.3))
+            return PlanPane(protocolVersion: planPane.protocolVersion, now: planPane.now, readAt: planPane.readAt, closest: planPane.closest,
+                            others: planPane.others, lines: [first] + Array(planPane.lines.dropFirst()))
+        })
+        Task { @MainActor in
+            func settle(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+            vis.setVisible(true); await settle(0.2)
+            guard vp.calls == 1 else { fatalError("plan: the first visible change did not read once (\(vp.calls))") }
+            vis.setVisible(true); vis.setVisible(true); await settle(0.2)
+            guard vp.calls == 1 else { fatalError("plan: a repeated visible read again (\(vp.calls))") }
+            vis.setVisible(false); vis.setVisible(true); await settle(0.2)
+            guard vp.calls == 2 else { fatalError("plan: hidden then visible did not read (\(vp.calls))") }
+            vp.withUntil = true
+            vis.setVisible(false); vis.setVisible(true); await settle(0.2) // read 3 answers with a pause ending in 0.3 s
+            guard vp.calls == 3 else { fatalError("plan: hidden then visible did not read (\(vp.calls))") }
+            vp.withUntil = false
+            await settle(1.8)
+            guard vp.calls == 4 else { fatalError("plan: no single read just after the pause ended (\(vp.calls))") }
+            await settle(1.5)
+            guard vp.calls == 4 else { fatalError("plan: read again without a new pause end (\(vp.calls))") }
+            vp.withUntil = true
+            vis.setVisible(false); vis.setVisible(true); await settle(0.2) // read 5 answers with a pause ending in 0.3 s
+            vis.setVisible(false); vp.withUntil = false
+            await settle(1.8)
+            guard vp.calls == 5 else { fatalError("plan: a hidden page read at the pause end (\(vp.calls))") }
+            vp.done = true
+        }
+        let visDeadline = Date().addingTimeInterval(15)
+        while !vp.done && Date() < visDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        guard vp.done else { fatalError("plan: the window gate run did not finish") }
+        print("PASS: plan window gate: one read per hidden-to-visible change, none on a repeat; one read at a pause end while visible, none when hidden")
         print("PASS: plan store executed: two triggers in flight send one request; a failed read keeps nothing; offscreen never reads")
         print("PASS: plan ruler heights: closed \(closedHeight) pt everywhere; open, failed and reading equal at each width and theme")
         print("PASS: plan Cursor line (server 7.0.45 output, switched on) decodes, is the closest, draws its ruler, and keeps the closed row's height")
+        print("PASS: plan four rows (server 7.0.54): reading and a failed read keep all four at one height; an ended pause renders")
         for dark in [false, true] {
             let detail = SessionUsageInspector(title: "Saturday, Oct 24, 2026", rows: rows.filter { $0.day == month + "-24" }, excludingCacheReads: false, measure: .tokens,
                 isPeriod: true, canGoEarlier: true, canGoLater: false, comparison: nil, onStep: { _ in }, onClear: {}, onInspectDay: { _ in })
@@ -317,6 +371,12 @@ import SwiftUI
 /// Cursor Auto 97% of a Nov 1 to Dec 1 billing period. Generated by the server code, pasted byte for byte.
 let cursorFixture = #"""
 {"protocolVersion":1,"now":"2026-11-14T16:03:55.000Z","readAt":"2026-11-14T16:03:55.000Z","closest":"cursor","others":"Claude read failed. Codex 96% used.","lines":[{"provider":"claude","name":"Claude","readAt":null,"lastGoodAt":null,"reason":"no_limits","estimate":null,"usedPct":null,"gonePct":null,"windowStart":null,"resetsAt":null,"state":"failed","windowWords":"Week not known","short":"Read failed, refused by Claude","shortLong":"Read failed, refused by Claude","long":"Read failed: refused by Claude. No number is shown until a read succeeds.","quiet":"Claude read failed"},{"provider":"codex","name":"Codex","readAt":"2026-11-14T16:03:55.000Z","lastGoodAt":"2026-11-14T16:03:55.000Z","reason":null,"estimate":{"text":"At this week's average pace, Codex reaches its limit about 4:30 PM, before it resets tonight 10:31 PM.","arithmetic":"Worked out from 96% used in 6 days 11.5 hours of 7 days, about 0.6% an hour."},"usedPct":96,"gonePct":92.6,"windowStart":"2026-11-08T04:31:03.000Z","resetsAt":"2026-11-15T04:31:03.000Z","state":"fresh","windowWords":"Nov 7, 10:31 PM to Nov 14, 10:31 PM","short":"96% used, resets tonight","shortLong":"96% used, resets tonight 10:31 PM","long":"96% used. 93% of the week gone.","quiet":"Codex 96% used"},{"provider":"cursor","name":"Cursor","readAt":"2026-11-14T16:03:55.000Z","lastGoodAt":"2026-11-14T16:03:55.000Z","reason":null,"estimate":{"text":"At this billing period's average pace, Cursor reaches its limit about 8:00 PM, before it resets Dec 1, 2:00 AM.","arithmetic":"Worked out from 97% used in 13 days 8 hours of 30 days, about 0.3% an hour."},"usedPct":97,"gonePct":44.5,"windowStart":"2026-11-01T08:00:00.000Z","resetsAt":"2026-12-01T08:00:00.000Z","state":"fresh","windowWords":"Nov 1, 2:00 AM to Dec 1, 2:00 AM","short":"97% used, resets Dec 1","shortLong":"97% used, resets Dec 1, 2:00 AM","long":"97% used. The bar is the Auto bucket, the higher of the two (API 10%). Total used: 41%. 45% of the billing period gone.","quiet":"Cursor 97% used"}]}
+"""#
+
+/// Server 7.0.54 (claude/server-claude-usage-feed 02ca80a1): planPane() at 2026-11-17 07:15 CST with the Claude Desktop
+/// reading of that morning, Claude CLI paused until 7:50 AM (with its until), Codex 30%, Cursor off. Pasted byte for byte.
+let fourFixture = #"""
+{"protocolVersion":1,"now":"2026-11-17T13:15:00.000Z","readAt":"2026-11-17T13:15:00.000Z","closest":"claude_desktop","others":"Claude CLI paused. Codex 30% used. Cursor no plan reading.","lines":[{"provider":"claude","name":"Claude CLI","readAt":"2026-11-16T22:26:32.000Z","lastGoodAt":"2026-11-16T22:26:32.000Z","reason":"unknown_shape","estimate":null,"until":"2026-11-17T13:50:00.000Z","usedPct":null,"gonePct":null,"windowStart":null,"resetsAt":null,"state":"paused","windowWords":"Week not known","short":"Paused until today 7:50 AM","shortLong":"Paused until today 7:50 AM","long":"Paused until today 7:50 AM. COS waits before asking Claude CLI again, so a failing read is not repeated. The last read: an answer COS cannot read. No number is shown until a read succeeds.","quiet":"Claude CLI paused"},{"provider":"claude_desktop","name":"Claude Desktop","readAt":"2026-11-17T13:15:00.000Z","lastGoodAt":"2026-11-17T13:15:00.000Z","reason":null,"estimate":{"text":"At this week's average pace, Claude Desktop reaches its limit about tomorrow 3:00 PM, before it resets Mon 2:00 AM.","arithmetic":"Worked out from 48% used in 1 day 5 hours of 7 days, about 2% an hour."},"until":null,"usedPct":48,"gonePct":17.4,"windowStart":"2026-11-16T08:00:00.197Z","resetsAt":"2026-11-23T08:00:00.197Z","state":"fresh","windowWords":"Nov 16, 2:00 AM to Nov 23, 2:00 AM","short":"48% used, resets Mon","shortLong":"48% used, resets Mon 2:00 AM","long":"48% used. 17% of the week gone. Ultra plan. Also Weekly · Fable 27%.","quiet":"Claude Desktop 48% used"},{"provider":"codex","name":"Codex","readAt":"2026-11-17T13:15:00.000Z","lastGoodAt":"2026-11-17T13:15:00.000Z","reason":null,"estimate":{"text":"At this week's average pace, Codex stays under its limit until it resets Thu 10:31 PM.","arithmetic":"Worked out from 30% used in 4 days 8.5 hours of 7 days, about 0.3% an hour."},"until":null,"usedPct":30,"gonePct":62.3,"windowStart":"2026-11-13T04:31:03.000Z","resetsAt":"2026-11-20T04:31:03.000Z","state":"fresh","windowWords":"Nov 12, 10:31 PM to Nov 19, 10:31 PM","short":"30% used, resets Thu","shortLong":"30% used, resets Thu 10:31 PM","long":"30% used. 62% of the week gone.","quiet":"Codex 30% used"},{"provider":"cursor","name":"Cursor","readAt":null,"lastGoodAt":null,"reason":null,"estimate":null,"until":null,"usedPct":null,"gonePct":null,"windowStart":null,"resetsAt":null,"state":"no_plan","windowWords":"","short":"No plan reading","shortLong":"No plan reading","long":"No plan reading. Cursor does not report its plan to COS.","quiet":"Cursor no plan reading"}]}
 """#
 
 /// The server's plan answer on 2026-11-14 (the same reading as the web harness and Tests/SessionUsageChecks.swift).
