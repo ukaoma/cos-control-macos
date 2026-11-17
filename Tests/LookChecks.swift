@@ -106,14 +106,23 @@ import Vision
     /// Clicks words drawn on the page, as a person would: found by Vision OCR within the left `maxX` fraction (the hub's
     /// sidebar), then a mouse down and up delivered to the view under them. An off-screen hosting view exposes no accessibility
     /// tree and a window that is never ordered in drops sendEvent, so this is the click that works here (probe 2026-11-17 09:3x).
-    static func ocr(_ rep: NSBitmapImageRep) -> [VNRecognizedTextObservation] {
+    /// Text read off a drawing, each with its box in the whole drawing's normalized, bottom-origin coordinates. `region` limits
+    /// the read to a band of the drawing: a 3200 pt page is scaled down too far for an 11 pt line to read whole (run 11).
+    struct Read { let text: String; let box: CGRect }
+    static func ocr(_ rep: NSBitmapImageRep, region: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) -> [Read] {
         guard let image = rep.cgImage else { return [] }
         let request = VNRecognizeTextRequest(); request.recognitionLevel = .accurate; request.usesLanguageCorrection = false
+        request.regionOfInterest = region
         try? VNImageRequestHandler(cgImage: image).perform([request])
-        return request.results ?? []
+        return (request.results ?? []).compactMap { o in
+            guard let text = o.topCandidates(1).first?.string else { return nil }
+            let b = o.boundingBox
+            return Read(text: text, box: CGRect(x: region.minX + b.minX * region.width, y: region.minY + b.minY * region.height,
+                                                width: b.width * region.width, height: b.height * region.height))
+        }
     }
     static func click(_ words: String, in host: NSView, maxX: CGFloat = 1) -> Bool {
-        guard let box = ocr(snapshot(host)).first(where: { ($0.topCandidates(1).first?.string ?? "").hasPrefix(words) && $0.boundingBox.midX <= maxX })?.boundingBox,
+        guard let box = ocr(snapshot(host)).first(where: { $0.text.hasPrefix(words) && $0.box.midX <= maxX })?.box,
               let window = host.window else { return false }
         let point = NSPoint(x: box.midX * host.bounds.width, y: (host.isFlipped ? 1 - box.midY : box.midY) * host.bounds.height)
         guard let target = host.hitTest(host.convert(point, to: host.superview)) else { return false }
@@ -219,16 +228,18 @@ import Vision
                 }
                 // The line under Look, read whole (Q1 09:57): the text holding "applies when you", joined with the text right below
                 // it when it wraps, ends "leave Settings."; and that line is in the window with page drawn below it.
-                let seen = ocr(after)
-                let anchor = seen.first { ($0.topCandidates(1).first?.string ?? "").contains("applies when you") }
-                var line = anchor?.topCandidates(1).first?.string ?? ""
-                if let a = anchor?.boundingBox, !line.hasSuffix("Settings."),
-                   let next = seen.filter({ $0.boundingBox.maxY <= a.minY + 0.002 && $0.boundingBox.maxX > a.minX && $0.boundingBox.minX < a.maxX })
-                                  .max(by: { $0.boundingBox.maxY < $1.boundingBox.maxY }) {
-                    line += " " + (next.topCandidates(1).first?.string ?? "")
+                // Read the band the tap changed, 80 pt either side (rows are points from the top; Vision's band is bottom-origin).
+                let top = max(0, (rows.first ?? 0) - 80), bottom = min(Double(height), (rows.last ?? Double(height)) + 80)
+                let seen = ocr(after, region: CGRect(x: 0, y: 1 - bottom / Double(height), width: 1, height: (bottom - top) / Double(height)))
+                let anchor = seen.first { $0.text.contains("applies when you") }
+                var line = anchor?.text ?? ""
+                if let a = anchor?.box, !line.hasSuffix("Settings."),
+                   let next = seen.filter({ $0.box.maxY <= a.minY + 0.002 && $0.box.maxX > a.minX && $0.box.minX < a.maxX })
+                                  .max(by: { $0.box.maxY < $1.box.maxY }) {
+                    line += " " + next.text
                 }
                 check(line.hasSuffix("leave Settings."), "[row \(route) \(size)] the line under Look reads whole, to 'leave Settings.', never cut off: '\(line)'")
-                let below = Double(anchor?.boundingBox.minY ?? 0) * Double(height)
+                let below = Double(anchor?.box.minY ?? 0) * Double(height)
                 check(anchor != nil && below >= 120, "[row \(route) \(size)] the Look line is in the window with page drawn below it: \(Int(below)) pt below, at least 120")
                 check(!rows.isEmpty && band <= 72,
                       "[row \(route) \(size)] the tap redraws only the Look row (its pick and its line): changed rows \(rows.first ?? -1) to \(rows.last ?? -1) pt, \(band) pt tall")
