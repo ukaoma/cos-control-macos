@@ -1,4 +1,4 @@
-## 0.5.402 (build 456): Amber look by default; faster typing in a long COS chat
+## 0.5.402 (build 456): Amber look by default; faster typing in a long COS chat; Usage stays current; the rail mark moves while work runs
 
 Matched with server 7.0.54 (installed first). Roll back as a pair.
 
@@ -6,10 +6,17 @@ Matched with server 7.0.54 (installed first). Roll back as a pair.
 - A new look is saved at the tap and takes effect when you leave Settings, by any way out (Back, Home, another section, closing the window, or quitting). The line under the choice always reads "A new look applies when you leave Settings." and names the picked look while one waits. It keeps the same height either way, so nothing below it moves; nothing you typed in Settings is lost, and the page stays where it was.
 - When the look changes, each open window is drawn again in it: a scroll position or an opened section inside a window starts fresh that once.
 - Amber's colours are COS Control Web's amber values in light and dark. Ten Activity colours with no web equivalent use role mappings. Espresso is exactly 0.5.401's palette.
-- Words on a gold fill use a matching on-gold colour (white on Amber's light accent). The rail mark takes the amber mark colour.
+- Words on a gold fill use a matching on-gold colour (white on Amber's light accent). The Activity rail's mark shows the molecule artwork in its own colours (see below); only the plain fallback mark, drawn if that artwork cannot load, takes the look's mark colour.
 - Unchanged in both looks: the session pet's colours, the menu bar icon, the build-up animation, Drop it bubbles, the Memories pane, and the section, provider and status colours and the chart and meter category colours.
 - The usage calendar's day cells take the look's accent. In Amber light their figures stay ink and the fill stops at 0.76 opacity, so every cell keeps at least 4.5:1.
 - Typing in the COS chat is faster again: the message box is its own view, so a keystroke redraws only the box, and the thread is its own view, so the window's periodic refresh no longer redraws every card. Card headings reach the thread as values, so session names still arrive.
+- **Usage stays current (lane U1):** Usage reads again each time its window comes back into view, never on a timer and never off screen. While it is open it wakes once, just after a pause or limit ends or at local midnight, and reads once. One read at a time: hiding the pane cancels its read and its wake, and showing it again starts exactly one.
+- A kept reading never passes for a current one: "Read" names the day ("Read yesterday 10:50 PM."), and a pause or limit that has ended reads "Pause over" or "Limit over", with no number, ruler or estimate. A failed read says the estimate could not be read.
+- The open Usage pane keeps its exact height while it reads and after a failed read: four rows with server 7.0.54 (Claude CLI, Claude Desktop, Codex, Cursor), three with older servers.
+- The Claude CLI row still shows only what the server can read for it. This change does not bring back a reading the server refused.
+- **The rail mark moves while work runs (lane T1, from the web's 7.0.54 artwork):** the COS mark at the top of the Activity rail plays the molecule animation while COS's current read of your sessions shows one working, and holds a still frame while one waits. Otherwise, including when sessions could not be read, it rests.
+- It plays only while its window is visible, and stops when the window is hidden or covered, the screen locks, the display sleeps, Reduce Motion is on, or Settings is open. Its six images are decoded once, never per frame.
+- Unchanged: the Running rows keep their pulsing dot, and the Control wordmark beside the mark is drawn exactly as before.
 - Pin server 7.0.53 from its frozen tarball: web-control manifest a479b8da and web-signer manifest 94faec4d, both changed from 7.0.52 (the approval page is still the same seven files).
 - Pin server 7.0.54 from its frozen tarball (sha256 18cd1145): web-control manifest df9af89d, changed from 7.0.53, and web-signer manifest 94faec4d, the same as 7.0.53. Every older row unchanged; 9 rows.
 - Correction to 0.5.401's notes: its pin bullet said the 7.0.52 web-control manifest was unchanged from 7.0.51. It changed (c74663da to 9a584dbc); only the web-signer manifest (0a96ee1e) was unchanged.

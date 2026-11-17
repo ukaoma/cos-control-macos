@@ -1,7 +1,7 @@
 {
   "version": "0.5.402",
   "whatsNew": {
-    "summary": "Amber is the new default look, with Espresso one choice away in Settings, and typing in a long COS chat is faster. Pairs with server 7.0.54. Plus everything in 0.5.401: Open result on a COS chat card opens the session that replied.",
+    "summary": "Amber is the new default look, with Espresso one choice away in Settings. Typing in a long COS chat is faster, Usage stays current, and the rail mark moves while work runs. Pairs with server 7.0.54. Plus everything in 0.5.401: Open result on a COS chat card opens the session that replied.",
     "sections": [
       {
         "title": "0.5.402",
@@ -9,6 +9,8 @@
           "Amber is the new look: warmer colours across Activity and Settings, the same as COS Control Web.",
           "Prefer the earlier look? Choose Espresso in Settings, General, App, Look, or in classic Settings. It takes effect when you leave Settings. The choice stays on this Mac and is never sent anywhere.",
           "Typing in a long COS chat is faster: the message box and the conversation now update on their own.",
+      "Usage stays current: it reads again when you come back to it, says which day a reading is from, and shows when a pause or limit has ended.",
+      "The COS mark at the top of the Activity rail moves while work is running and rests otherwise. Reduce Motion keeps it still.",
           "Works with server 7.0.54, and still with server 7.0.53, 7.0.52, 7.0.51 and 7.0.50."
         ]
       },
