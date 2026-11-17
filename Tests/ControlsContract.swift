@@ -96,9 +96,19 @@ private struct LabelBoard: View {
 }
 
 @main struct ControlsContract {
+    /// 0.5.402: the look this run draws in (COS_CONTROLS_LOOK; Tests/run-controls.sh runs both) and the appearance each loop is
+    /// drawing, so the gold and on-gold checks expect that look's exact colours. The contract tests how controls draw; the
+    /// palette's values are pinned in Tests/LookChecks.swift.
+    nonisolated(unsafe) static var look = COSLook.amber
+    nonisolated(unsafe) static var drawingDark = false
     @MainActor static func main() async throws {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
+        // The look the runner names, set before anything reads it (Amber, the default, unless COS_CONTROLS_LOOK=espresso).
+        look = ProcessInfo.processInfo.environment["COS_CONTROLS_LOOK"] == "espresso" ? .espresso : .amber
+        UserDefaults.standard.set(look.rawValue, forKey: COSLook.defaultsKey)
+        UserDefaults.standard.set(look.rawValue, forKey: COSLook.appliedKey)
+        check(COSLook.current == look && COSLook.chosen == look, "the run draws the look it was given: \(look.rawValue)")
         nonisolated(unsafe) var activated = false
         let watch = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             activated = true
@@ -113,7 +123,7 @@ private struct LabelBoard: View {
         panel()
         check(!activated && !app.isActive, "the contract never became the active app (a shared desktop is left alone)")
         check(NSApp.windows.allSatisfy { !$0.isVisible }, "no window was ever put on screen")
-        print("PASS: GOTCOS controls, no UI driven (dropdown rules: keys, highlight, choice, list width and placement, reopening; an open list follows changed options; view switch and stepper rules; root theme: button, progress, disclosure, tint; light-mode contrast; switch, checkbox and spinner pixels; the open list's card; labels: icon in the middle of one and two lines under every style, the system's gap and wrapping; the menu-bar panel's Create Folders, rendered)")
+        print("PASS: GOTCOS controls (\(look.rawValue)), no UI driven (dropdown rules: keys, highlight, choice, list width and placement, reopening; an open list follows changed options; view switch and stepper rules; root theme: button, progress, disclosure, tint; light-mode contrast; switch, checkbox and spinner pixels; the open list's card; labels: icon in the middle of one and two lines under every style, the system's gap and wrapping; the menu-bar panel's Create Folders, rendered)")
     }
 
     private static func check(_ condition: Bool, _ message: @autoclosure () -> String = "", line: UInt = #line) {
@@ -218,6 +228,7 @@ private struct LabelBoard: View {
         let rows = providers.count
         let size = CGSize(width: 240, height: CGFloat(rows) * 40 + 40)
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            drawingDark = appearance == .darkAqua
             let word = appearance == .darkAqua ? "dark" : "light"
             let draw = sample(COSDropdownList(options: providers, selection: "codex", highlight: .constant(4), framed: false) { _ in }.frame(width: 240),
                               size: size, appearance: appearance)
@@ -234,6 +245,7 @@ private struct LabelBoard: View {
 
     @MainActor static func theme() {
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            drawingDark = appearance == .darkAqua
             let word = appearance == .darkAqua ? "dark" : "light"
             let size = CGSize(width: 140, height: 40)
             func same(_ a: [UInt8], _ b: [UInt8]) -> Bool { a.count == b.count && zip(a, b).allSatisfy { abs(Int($0) - Int($1)) <= 2 } }
@@ -328,12 +340,13 @@ private struct LabelBoard: View {
 
     @MainActor static func renders() {
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            drawingDark = appearance == .darkAqua
             let dark = appearance == .darkAqua
             let on = sample(COSSwitchTrack(isOn: true), size: CGSize(width: 30, height: 17), appearance: appearance)
             let off = sample(COSSwitchTrack(isOn: false), size: CGSize(width: 30, height: 17), appearance: appearance)
             // On: the gold track shows at the left end, the ink knob at the right. Off: the knob (muted) at the left.
             check(isGold(on(5, 8)), "switch on: gold track at the left end (\(dark ? "dark" : "light")) \(on(5, 8))")
-            check(isInk(on(23, 8)), "switch on: ink knob at the right (\(dark ? "dark" : "light")) \(on(23, 8))")
+            check(isOnGold(on(23, 8)), "switch on: the on-gold knob at the right (\(look.rawValue), \(dark ? "dark" : "light")) \(on(23, 8))")
             check(!isGold(off(5, 8)) && !isGold(off(24, 8)), "switch off: no gold (\(dark ? "dark" : "light"))")
             check(!isInk(off(8, 8)), "switch off: the knob is not ink")
             let box = sample(COSCheckBox(isOn: true), size: CGSize(width: 14, height: 14), appearance: appearance)
@@ -445,8 +458,18 @@ private struct LabelBoard: View {
     }
 
     /// COSPalette.gold is (0.79, 0.66, 0.43).
+    /// COSPalette.gold in the run's look and the appearance being drawn: Amber #a8481a light and #f29a45 dark; Espresso
+    /// (0.79, 0.66, 0.43) in both. The same 0.06 as before for every look.
     private static func isGold(_ c: NSColor) -> Bool {
-        c.alphaComponent > 0.9 && abs(c.redComponent - 0.79) < 0.06 && abs(c.greenComponent - 0.66) < 0.06 && abs(c.blueComponent - 0.43) < 0.06
+        let g: (CGFloat, CGFloat, CGFloat) = look == .espresso ? (0.79, 0.66, 0.43) : drawingDark ? (0.949, 0.604, 0.271) : (0.659, 0.282, 0.102)
+        return c.alphaComponent > 0.9 && abs(c.redComponent - g.0) < 0.06 && abs(c.greenComponent - g.1) < 0.06 && abs(c.blueComponent - g.2) < 0.06
+    }
+
+    /// COSPalette.onGold, the knob on a gold track: Amber white light and #2a1206 dark; Espresso the ink (isInk).
+    private static func isOnGold(_ c: NSColor) -> Bool {
+        if look == .espresso { return isInk(c) }
+        let k: (CGFloat, CGFloat, CGFloat) = drawingDark ? (0.165, 0.071, 0.024) : (1, 1, 1)
+        return c.alphaComponent > 0.9 && abs(c.redComponent - k.0) < 0.06 && abs(c.greenComponent - k.1) < 0.06 && abs(c.blueComponent - k.2) < 0.06
     }
 
     /// Gold as a window draws it: a window's backing store is color-managed, so the token reads a few hundredths off

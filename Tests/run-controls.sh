@@ -30,7 +30,11 @@ PLIST
 mkdir -p "$DIR/Fonts" "$DIR/home"
 cp "$ROOT/Resources/Fonts/"*.ttf "$DIR/Fonts/"
 # SwiftUI logs a font-weight notice per custom font it resolves; show the process's stderr only when it fails.
-if ! CFFIXED_USER_HOME="$DIR/home" HOME="$DIR/home" "$DIR/controls-contract" 2>"$DIR/stderr.log"; then
-  cat "$DIR/stderr.log" >&2
-  exit 1
-fi
+# 0.5.402: both looks, each with its own scratch home (Amber is the default; Espresso is the look through 0.5.401).
+for look in amber espresso; do
+  mkdir -p "$DIR/home-$look"
+  if ! COS_CONTROLS_LOOK=$look CFFIXED_USER_HOME="$DIR/home-$look" HOME="$DIR/home-$look" "$DIR/controls-contract" 2>"$DIR/stderr.log"; then
+    cat "$DIR/stderr.log" >&2
+    exit 1
+  fi
+done
