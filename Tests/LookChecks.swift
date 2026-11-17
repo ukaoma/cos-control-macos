@@ -367,6 +367,9 @@ import Vision
                 }
             }
         }
+        // The plan block above leaves the last look (Espresso) applied; the drawn checks below start from Amber (U1 12:12).
+        COSLook.set(.amber); COSLook.applyChosen()
+        check(COSLook.current == .amber && COSLook.chosen == .amber, "[plan] the plan checks leave Amber drawn for the checks after them")
 
         // The tap and leaving Settings, drawn. After the tap nothing is rebuilt (a typed draft and the page stay); after leaving,
         // the same view draws the new look. Each drawing is compared with a plain AppKit control read the same way. A window that
