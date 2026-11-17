@@ -201,9 +201,9 @@ PINS = [
      lambda t: once(t[VIEW], "PlanRulerPresentation.uncoverRead(now: now, lastSpawn: lastSpawn, lastAnswered: lastAnswered, gap: uncoverGap)")
                and once(t[VIEW], "var uncoverGap = PlanRulerPresentation.uncoverGap") and "uncoverGap =" not in t[VIEW].replace("var uncoverGap = PlanRulerPresentation.uncoverGap", ""),
      VIEW, "var uncoverGap = PlanRulerPresentation.uncoverGap", "var uncoverGap: TimeInterval = 0"),
-    ("a visible page also wakes at the server's 25-minute older mark",
-     lambda t: once(t[VIEW], "PlanRulerPresentation.nextOlder(pane, now: at), deferredRead]"),
-     VIEW, "PlanRulerPresentation.nextOlder(pane, now: at), deferredRead]", "deferredRead]"),
+    ("a visible page wakes only at an end, a put-off uncover read or midnight: no timed read (lead 09:1x)",
+     lambda t: once(t[VIEW], "let end = [PlanRulerPresentation.nextEnd(pane, now: at), deferredRead]"),
+     VIEW, "let end = [PlanRulerPresentation.nextEnd(pane, now: at), deferredRead]", "let end = [PlanRulerPresentation.nextEnd(pane, now: at)]"),
     # Codex review 08:5x: hiding cancels the read in flight, and only the read that still owns the page may publish.
     ("hiding cancels the plan read in flight and the wake",
      lambda t: once(t[VIEW], "guard value else { pendingRefresh = nil; deferredRead = nil; invalidateRead(); wake?.cancel(); wake = nil; return }"),

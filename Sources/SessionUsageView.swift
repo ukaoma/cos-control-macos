@@ -2094,8 +2094,8 @@ final class PlanRulerStore: ObservableObject {
     private var flightRefresh = false
     private var generation = 0
     private var pendingRefresh: Bool?
-    /// One wake while visible: at the next pause or limit end, the next older mark or a deferred uncover read (then one
-    /// read), or at midnight (a redraw, no read).
+    /// One wake while visible: at the next pause or limit end or a put-off uncover read (then one read), or at midnight
+    /// (a redraw, no read). No timed read otherwise: a reading's age shows in its words (lead 09:1x, option c).
     private var wake: Task<Void, Never>?
     /// When the last helper read started and when a read last answered on the page: the uncover cap's inputs.
     private var lastSpawn: Date?
@@ -2183,16 +2183,16 @@ final class PlanRulerStore: ObservableObject {
             scheduleWake()
         }
     }
-    /// While visible, one wake: just after the earliest pause or limit end, older mark or deferred uncover read ahead
+    /// While visible, one wake: just after the earliest pause or limit end or put-off uncover read ahead
     /// (then one ordinary read), or else just after midnight (only a redraw, so "Read 10:50 PM." becomes "Read yesterday
-    /// 10:50 PM."; no read, no helper). A past end or mark never schedules anything, so an old answer cannot make it read
+    /// 10:50 PM."; no read, no helper). A past end never schedules anything, so an old answer cannot make it read
     /// in a loop.
     private func scheduleWake() {
         wake?.cancel(); wake = nil
         guard visible, !offscreen else { return }
         let at = clock()
         let midnight = PlanRulerPresentation.nextMidnight(after: at)
-        let end = [PlanRulerPresentation.nextEnd(pane, now: at), PlanRulerPresentation.nextOlder(pane, now: at), deferredRead]
+        let end = [PlanRulerPresentation.nextEnd(pane, now: at), deferredRead]
             .compactMap { $0 }.min().flatMap { $0 <= midnight ? $0 : nil }
         let delay = max(0, (end ?? midnight).timeIntervalSince(at)) + 1
         let id = generation

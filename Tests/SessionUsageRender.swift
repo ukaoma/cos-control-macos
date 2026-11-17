@@ -463,39 +463,7 @@ import SwiftUI
         let flDeadline = Date().addingTimeInterval(12)
         while !fl.done && Date() < flDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         guard fl.done else { fatalError("plan: the uncover cap run did not finish") }
-        // The older mark (lead 09:0x, Q1): a page left on screen reads once when a fresh line turns 25 minutes old on the
-        // server, then not again until the new answer's own mark. The first answer's Codex line was read 25 min - 0.3 s ago.
-        @MainActor final class Aging { var calls = 0; var done = false }
-        let ag = Aging()
-        let stamp: @Sendable (Date) -> PlanPane = { at in
-            let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            let iso = f.string(from: at)
-            let lines = planPane.lines.map { l in
-                l.state == "fresh" ? PlanLine(provider: l.provider, name: l.name, state: l.state, usedPct: l.usedPct, gonePct: l.gonePct, windowWords: l.windowWords,
-                                              short: l.short, shortLong: l.shortLong, long: l.long, quiet: l.quiet, readAt: iso, estimate: l.estimate, until: l.until) : l
-            }
-            return PlanPane(protocolVersion: planPane.protocolVersion, now: planPane.now, readAt: iso, closest: planPane.closest, others: planPane.others, lines: lines)
-        }
-        let aging = PlanRulerStore(read: { _ in
-            ag.calls += 1
-            return stamp(ag.calls == 1 ? Date().addingTimeInterval(-PlanRulerPresentation.olderAfter + 0.3) : Date())
-        })
-        Task { @MainActor in
-            func settle(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
-            aging.setVisible(true); await settle(0.2)
-            guard ag.calls == 1 else { fatalError("plan: the aging store did not read once (\(ag.calls))") }
-            await settle(1.6)
-            guard ag.calls == 2 else { fatalError("plan: no read at the 25-minute older mark while visible (\(ag.calls))") }
-            await settle(1.5)
-            guard ag.calls == 2 else { fatalError("plan: read again before the new answer's own mark (\(ag.calls))") }
-            aging.setVisible(false)
-            ag.done = true
-        }
-        let agDeadline = Date().addingTimeInterval(8)
-        while !ag.done && Date() < agDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
-        guard ag.done else { fatalError("plan: the older-mark run did not finish") }
         print("PASS: plan uncover cap: a flickering window starts no read inside the minute after one that answered; a cancelled one reads once after the minute, never twice")
-        print("PASS: plan older mark: a page left on screen reads once at a fresh line's 25-minute mark, then waits for the new mark")
         print("PASS: plan cancellation: hiding cancels the read in flight and its late success or failure never lands; reappearing while it drains reads once after it, never two at once; a cancelled Refresh frees the page and never publishes")
         print("PASS: plan midnight: a visible page redraws just after midnight with no read")
         print("PASS: plan window gate: one read per hidden-to-visible change, none on a repeat; one read at a pause end while visible, none when hidden")

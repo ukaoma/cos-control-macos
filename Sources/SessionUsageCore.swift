@@ -3251,14 +3251,6 @@ enum PlanRulerPresentation {
     static func nextEnd(_ pane: PlanPane?, now: Date) -> Date? {
         (pane?.lines ?? []).compactMap { $0.until.flatMap(parse) }.filter { $0 > now }.min()
     }
-    /// The server marks a fresh line "older" 25 minutes after it was read (usage.ts USAGE_STALE_MS). A page left on screen
-    /// reads once at that mark, so its numbers are not kept up as current (Q1 and the lead, 2026-11-17 09:0x).
-    static let olderAfter: TimeInterval = 25 * 60
-    /// The earliest older mark still ahead among the fresh lines. A mark already past never schedules (no loop on a line
-    /// the server cannot freshen, such as Claude Desktop's feed).
-    static func nextOlder(_ pane: PlanPane?, now: Date) -> Date? {
-        (pane?.lines ?? []).filter { $0.state == "fresh" }.compactMap { $0.readAt.flatMap(parse)?.addingTimeInterval(olderAfter) }.filter { $0 > now }.min()
-    }
     /// At most one helper read per minute from the window coming back into view (lead 09:0x), so a window flickering in
     /// and out of view cannot start a helper each time. Refresh is not held by this.
     static let uncoverGap: TimeInterval = 60

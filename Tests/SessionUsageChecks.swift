@@ -2360,12 +2360,6 @@ extension Checks {
         check(P.current(pane, now: morning, timeZone: chicago) == pane, "plan: a pane with nothing ended is unchanged")
         check(P.nextEnd(kept, now: before) == P.parse("2026-11-17T05:50:21.000Z") && P.nextEnd(kept, now: morning) == nil && P.nextEnd(pane, now: before) == nil,
               "plan: one wake at the next end ahead; none for an end already past")
-        // The older mark: 25 minutes after a fresh line's read (the server's USAGE_STALE_MS), only while still ahead.
-        let read = P.parse("2026-11-14T16:03:55Z")!
-        check(P.olderAfter == 25 * 60, "plan: the older mark is the server's 25 minutes")
-        check(P.nextOlder(pane, now: read) == read.addingTimeInterval(25 * 60) && P.nextOlder(pane, now: read.addingTimeInterval(25 * 60)) == nil
-              && P.nextOlder(nil, now: read) == nil, "plan: one wake at a fresh line's older mark; none once it has passed")
-        check(P.nextOlder(kept, now: before) == nil, "plan: only a fresh line has an older mark")
         // The uncover cap: at most one helper read a minute from uncovering.
         let t0 = P.parse("2026-11-17T12:00:00Z")!
         check(P.uncoverGap == 60, "plan: the uncover cap is a minute")
