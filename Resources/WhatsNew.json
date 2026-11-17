@@ -1,14 +1,15 @@
 {
   "version": "0.5.402",
   "whatsNew": {
-    "summary": "Amber is the new default look, with Espresso one choice away in Settings, and typing in a long COS chat is faster. Plus everything in 0.5.401: Open result on a COS chat card opens the session that replied.",
+    "summary": "Amber is the new default look, with Espresso one choice away in Settings, and typing in a long COS chat is faster. Pairs with server 7.0.53. Plus everything in 0.5.401: Open result on a COS chat card opens the session that replied.",
     "sections": [
       {
         "title": "0.5.402",
         "items": [
           "Amber is the new look: warmer colours across Activity and Settings, the same as COS Control Web.",
           "Prefer the earlier look? Choose Espresso in Settings, General, App, Look. The choice stays on this Mac and is never sent anywhere.",
-          "Typing in a long COS chat is faster: the message box and the conversation now update on their own."
+          "Typing in a long COS chat is faster: the message box and the conversation now update on their own.",
+          "Works with server 7.0.53, and still with server 7.0.52, 7.0.51 and 7.0.50."
         ]
       },
       {
