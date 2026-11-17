@@ -2,6 +2,102 @@ import AppKit
 import SwiftUI
 
 @main @MainActor struct SessionUsageRender {
+    /// Fixed control colours deliberately do not call PlanRulerStyle, its opacity helper, or COSPalette.danger.
+    /// These literals pin lead-approved orange and the native 402 danger ink independently of production dispatch.
+    private static func expectedPlanOrange(dark: Bool) -> Color {
+        Color(nsColor: dark ? NSColor(srgbRed: 226.0 / 255, green: 146.0 / 255, blue: 92.0 / 255, alpha: 1)
+                            : NSColor(srgbRed: 180.0 / 255, green: 95.0 / 255, blue: 38.0 / 255, alpha: 1))
+    }
+    private static func expectedPlanDanger(dark: Bool) -> Color {
+        Color(nsColor: dark ? NSColor(red: 0.910, green: 0.643, blue: 0.580, alpha: 1)
+                            : NSColor(red: 0.647, green: 0.278, blue: 0.196, alpha: 1))
+    }
+    /// Uniform control swatch: card, then the existing 12% rail, then the expected fill. Rectangles avoid sharing the
+    /// production capsule/geometry implementation. Only interior pixels, away from rounded ends and the week marker, are read.
+    private static func planPaintControl(fill: Color?) -> some View {
+        ZStack {
+            Rectangle().fill(COSPalette.card)
+            Rectangle().fill(Color.primary.opacity(0.12))
+            if let fill { Rectangle().fill(fill) }
+        }
+    }
+    private static func planPaintBitmap<V: View>(_ view: V, width: CGFloat, dark: Bool) -> NSBitmapImageRep {
+        let host = NSHostingView(rootView: view.frame(width: width, height: 12).cosControlTheme())
+        let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: width, height: 12), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua); host.appearance = window.appearance
+        window.contentView = host; host.frame = NSRect(x: 0, y: 0, width: width, height: 12)
+        let until = Date().addingTimeInterval(0.2)
+        while Date() < until { RunLoop.main.run(until: Date().addingTimeInterval(0.02)); host.layoutSubtreeIfNeeded() }
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { fatalError("plan paint bitmap unavailable") }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        window.contentView = nil; window.close()
+        return rep
+    }
+    /// Point coordinates mapped to backing pixels explicitly, so Retina and 1x snapshots sample the same known interior.
+    private static func planPaintPixel(_ rep: NSBitmapImageRep, x: CGFloat, y: CGFloat, width: CGFloat) -> [Int] {
+        let px = min(rep.pixelsWide - 1, max(0, Int(x * CGFloat(rep.pixelsWide) / width)))
+        let py = min(rep.pixelsHigh - 1, max(0, Int(y * CGFloat(rep.pixelsHigh) / 12)))
+        guard let c = rep.colorAt(x: px, y: py)?.usingColorSpace(.sRGB) else { fatalError("plan paint pixel unavailable") }
+        return [c.redComponent, c.greenComponent, c.blueComponent].map { Int(($0 * 255).rounded()) }
+    }
+    private static func planPaintDistance(_ a: [Int], _ b: [Int]) -> Int {
+        zip(a, b).map { abs($0 - $1) }.max() ?? 0
+    }
+    /// Each provider/state/size is asserted separately. Chips and other bars cannot rescue a missing or wrongly painted bar.
+    /// The actual component gets production colour dispatch; the expected swatch gets literal orange/.55/native danger.
+    private static func planPaintChecks(out: URL, look: COSLook) throws {
+        for dark in [false, true] {
+            for long in [false, true] {
+                let width: CGFloat = long ? 240 : 80
+                let orange = expectedPlanOrange(dark: dark)
+                let rail = planPaintBitmap(planPaintControl(fill: nil), width: width, dark: dark)
+                let full = planPaintBitmap(planPaintControl(fill: orange), width: width, dark: dark)
+                let railRGB = planPaintPixel(rail, x: width / 2, y: 6, width: width)
+                let fullRGB = planPaintPixel(full, x: width / 2, y: 6, width: width)
+                for state in ["fresh", "older", "limit"] {
+                    let expectedFill = state == "older" ? orange.opacity(0.55) : state == "limit" ? expectedPlanDanger(dark: dark) : orange
+                    let control = planPaintBitmap(planPaintControl(fill: expectedFill), width: width, dark: dark)
+                    let expectedRGB = planPaintPixel(control, x: width / 2, y: 6, width: width)
+                    guard planPaintDistance(expectedRGB, railRGB) >= 12,
+                          state == "fresh" || planPaintDistance(expectedRGB, fullRGB) >= 12 else {
+                        fatalError("plan paint controls do not distinguish \(look.rawValue) \(dark ? "dark" : "light") \(state) from absence/full orange")
+                    }
+                    for provider in ["claude", "claude_desktop"] {
+                        let used: Double = state == "limit" ? 100 : provider == "claude" ? 62 : 48
+                        let line = PlanLine(provider: provider, name: provider, state: state, usedPct: used, gonePct: 18,
+                                            windowWords: "", short: "", shortLong: "", long: "", quiet: "", readAt: nil, estimate: nil)
+                        let actual = planPaintBitmap(PlanRulerBar(line: line, color: PlanRulerStyle.color(provider), long: long)
+                            .background(COSPalette.card), width: width, dark: dark)
+                        let usedWidth = width * CGFloat(used) / 100
+                        var matched = 0, sampled = 0
+                        // In the 6pt fill's flat interior (y=3...9), at least 8pt from either used end. Skip the 2pt marker
+                        // plus a conservative antialias margin. Each point is independent of chip/pane coordinates.
+                        for pointY in 4..<8 {
+                            for pointX in stride(from: 8, through: Int(usedWidth) - 8, by: 2) {
+                                if abs(CGFloat(pointX) + 0.5 - width * 0.18) < 4 { continue }
+                                let got = planPaintPixel(actual, x: CGFloat(pointX) + 0.5, y: CGFloat(pointY) + 0.5, width: width)
+                                sampled += 1
+                                if planPaintDistance(got, expectedRGB) <= 2 { matched += 1 }
+                            }
+                        }
+                        let label = "\(look.rawValue)-\(dark ? "dark" : "light")-\(long ? "open" : "closed")-\(provider)-\(state)"
+                        guard sampled >= 16, matched * 100 >= sampled * 95 else {
+                            fatalError("plan paint \(label): \(matched)/\(sampled) interior samples match rendered control \(expectedRGB); absence or wrong fill/alpha")
+                        }
+                        if used < 100 {
+                            let unusedRGB = planPaintPixel(actual, x: width - 8, y: 6, width: width)
+                            guard planPaintDistance(unusedRGB, railRGB) <= 2 else { fatalError("plan paint \(label): unused rail changed") }
+                        }
+                        try actual.representation(using: .png, properties: [:])!.write(to: out.appendingPathComponent("usage-plan-bar-\(label).png"))
+                        print("plan paint \(label): \(matched)/\(sampled) interior samples match independent rendered control \(expectedRGB)")
+                    }
+                    try control.representation(using: .png, properties: [:])!.write(to: out.appendingPathComponent("usage-plan-control-\(look.rawValue)-\(dark ? "dark" : "light")-\(long ? "open" : "closed")-\(state).png"))
+                }
+            }
+        }
+    }
+
     static func main() throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
         let out = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -32,7 +128,7 @@ import SwiftUI
         let wrapPane = PlanPane(protocolVersion: fourPane.protocolVersion, now: fourPane.now, readAt: fourPane.readAt, closest: fourPane.closest,
                                 others: fourPane.others, lines: fourPane.lines.enumerated().map { wrapped($0.element, $0.offset) })
         // 0.5.402 Claude orange (Miles 11:25, the lead 12:0x, Codex 38570814): both Claude rows fresh, both older, both at their
-        // limit, on 7.0.54's four rows. Rendered, measured for height, and counted for orange pixels below.
+        // limit, on 7.0.54's four rows. Both looks are rendered and measured; per-bar paint is asserted independently below.
         func restate(_ l: PlanLine, _ state: String) -> PlanLine {
             guard PlanRulerStyle.isClaude(l.provider) else { return l }
             return PlanLine(provider: l.provider, name: l.name, state: state, usedPct: state == "limit" ? 100 : l.provider == "claude" ? 62 : 48, gonePct: 18,
@@ -44,25 +140,6 @@ import SwiftUI
             ("orange-" + s, PlanPane(protocolVersion: fourPane.protocolVersion, now: fourPane.now, readAt: fourPane.readAt, closest: "claude_desktop",
                                      others: fourPane.others, lines: fourPane.lines.map { restate($0, s) }))
         })
-        // Pixels at the Claude orange (within 6 per channel) in a drawing, at the drawing's appearance.
-        var orangeCounts: [String: Int] = [:]
-        func orangeRGB(_ dark: Bool) -> [Int] {
-            var out = [0, 0, 0]
-            NSAppearance(named: dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance {
-                let c = NSColor(PlanRulerStyle.claudeOrange).usingColorSpace(.sRGB)!
-                out = [c.redComponent, c.greenComponent, c.blueComponent].map { Int(($0 * 255).rounded()) }
-            }
-            return out
-        }
-        func countNear(_ rep: NSBitmapImageRep, _ want: [Int]) -> Int {
-            var n = 0
-            for y in stride(from: 0, to: rep.pixelsHigh, by: 2) { for x in stride(from: 0, to: rep.pixelsWide, by: 2) {
-                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
-                let got = [c.redComponent, c.greenComponent, c.blueComponent].map { Int(($0 * 255).rounded()) }
-                if zip(got, want).allSatisfy({ abs($0 - $1) <= 6 }) { n += 1 }
-            } }
-            return n
-        }
         let fourNow = PlanRulerPresentation.parse("2026-11-17T13:15:00.000Z")!, fourAfter = PlanRulerPresentation.parse("2026-11-17T14:00:00.000Z")!
         guard cursorPane.closest == "cursor", let cursorTop = PlanRulerPresentation.closest(cursorPane), cursorTop.provider == "cursor", cursorTop.hasRuler,
               cursorTop.usedPct == 97, cursorPane.lines.filter(\.hasRuler).map(\.provider) == ["codex", "cursor"] else { fatalError("plan: the Cursor line did not draw") }
@@ -243,71 +320,73 @@ import SwiftUI
         }
         // 0.5.394 plan ruler (Miles: "Collapsed, tap to open"), drawn to round 2 tap-mac: closed, open, a failed read and
         // reading, light and dark, wide and narrow. Same reading as the web harness.
-        var planHeights: [String: Int] = [:]
-        for dark in [false, true] {
-            for width in [1200.0, 760.0] {
-                for state in ["closed", "open", "failed", "reading", "contract-closed", "contract", "cursor-closed", "cursor", "four-closed", "four", "four-reading", "four-failed", "four-expired", "wrap", "wrap-reading", "wrap-failed", "orange-fresh", "orange-older", "orange-limit"] {
-                    let plan = PlanRulerStore()
-                    plan.offscreen = true
-                    plan.open = !state.hasSuffix("closed")
-                    // contract: a payload the server should never send (Claude failed, yet with 40% and named closest).
-                    plan.pane = state.hasSuffix("failed") ? nil : state.hasPrefix("contract") ? contractPane : state.hasPrefix("cursor") ? cursorPane : state.hasPrefix("four") ? fourPane : state.hasPrefix("wrap") ? wrapPane : orangePanes[state] ?? planPane
-                    // A read in flight or a failed read keeps the last pane's rows and geometry (0.5.402), values hidden.
-                    plan.lastPane = state.hasPrefix("four") ? fourPane : state.hasPrefix("wrap") ? wrapPane : orangePanes[state] ?? planPane
-                    plan.clock = { state == "four-expired" ? fourAfter : fourNow }
-                    plan.failed = state.hasSuffix("failed")
-                    plan.loading = state.hasSuffix("reading")
-                    let view = PlanRulerView(plan: plan, narrow: width < 944).padding(24).frame(width: width, alignment: .top).background(COSPalette.panel).cosControlTheme()
-                    let host = NSHostingView(rootView: view)
-                    let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: width, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
-                    window.isReleasedWhenClosed = false
-                    window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua); host.appearance = window.appearance
-                    window.contentView = host
-                    host.frame = NSRect(x: 0, y: 0, width: width, height: max(60, host.fittingSize.height))
-                    let until = Date().addingTimeInterval(0.4)
-                    while Date() < until { RunLoop.main.run(until: Date().addingTimeInterval(0.05)); host.layoutSubtreeIfNeeded() }
-                    host.frame.size.height = max(60, host.fittingSize.height)
-                    planHeights["\(Int(width)) \(dark ? "dark" : "light") \(state)"] = Int(host.frame.height)
-                    print("plan \(Int(width)) \(dark ? "dark" : "light") \(state): \(Int(host.frame.height)) pt tall")
-                    guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { fatalError("plan bitmap unavailable") }
-                    host.cacheDisplay(in: host.bounds, to: rep)
-                    if state.hasPrefix("orange-") {
-                        let n = countNear(rep, orangeRGB(dark)); orangeCounts["\(Int(width)) \(dark ? "dark" : "light") \(state)"] = n
-                        print("plan \(Int(width)) \(dark ? "dark" : "light") \(state): \(n) Claude-orange pixels (every second pixel)")
+        let previousLook = COSLook.current
+        var closedByLook: [String: Int] = [:]
+        for look in COSLook.allCases {
+            COSLook.set(look); COSLook.applyChosen()
+            var planHeights: [String: Int] = [:]
+            for dark in [false, true] {
+                for width in [1200.0, 760.0] {
+                    for state in ["closed", "open", "failed", "reading", "contract-closed", "contract", "cursor-closed", "cursor", "four-closed", "four", "four-reading", "four-failed", "four-expired", "wrap", "wrap-reading", "wrap-failed", "orange-fresh", "orange-older", "orange-limit"] {
+                        let plan = PlanRulerStore()
+                        plan.offscreen = true
+                        plan.open = !state.hasSuffix("closed")
+                        // contract: a payload the server should never send (Claude failed, yet with 40% and named closest).
+                        plan.pane = state.hasSuffix("failed") ? nil : state.hasPrefix("contract") ? contractPane : state.hasPrefix("cursor") ? cursorPane : state.hasPrefix("four") ? fourPane : state.hasPrefix("wrap") ? wrapPane : orangePanes[state] ?? planPane
+                        // A read in flight or a failed read keeps the last pane's rows and geometry (0.5.402), values hidden.
+                        plan.lastPane = state.hasPrefix("four") ? fourPane : state.hasPrefix("wrap") ? wrapPane : orangePanes[state] ?? planPane
+                        plan.clock = { state == "four-expired" ? fourAfter : fourNow }
+                        plan.failed = state.hasSuffix("failed")
+                        plan.loading = state.hasSuffix("reading")
+                        let view = PlanRulerView(plan: plan, narrow: width < 944).padding(24).frame(width: width, alignment: .top).background(COSPalette.panel).cosControlTheme()
+                        let host = NSHostingView(rootView: view)
+                        let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: width, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
+                        window.isReleasedWhenClosed = false
+                        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua); host.appearance = window.appearance
+                        window.contentView = host
+                        host.frame = NSRect(x: 0, y: 0, width: width, height: max(60, host.fittingSize.height))
+                        let until = Date().addingTimeInterval(0.4)
+                        while Date() < until { RunLoop.main.run(until: Date().addingTimeInterval(0.05)); host.layoutSubtreeIfNeeded() }
+                        host.frame.size.height = max(60, host.fittingSize.height)
+                        planHeights["\(Int(width)) \(dark ? "dark" : "light") \(state)"] = Int(host.frame.height)
+                        print("plan \(Int(width)) \(dark ? "dark" : "light") \(state): \(Int(host.frame.height)) pt tall")
+                        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { fatalError("plan bitmap unavailable") }
+                        host.cacheDisplay(in: host.bounds, to: rep)
+                        try rep.representation(using: .png, properties: [:])!.write(to: out.appendingPathComponent("usage-plan-\(Int(width))-\(dark ? "dark" : "light")-\(state)\(look == .amber ? "" : "-espresso").png"))
+                        window.close()
                     }
-                    try rep.representation(using: .png, properties: [:])!.write(to: out.appendingPathComponent("usage-plan-\(Int(width))-\(dark ? "dark" : "light")-\(state).png"))
-                    window.close()
                 }
             }
+            // A refresh never changes the height: reading and a failed read take the open height, closed is one row everywhere.
+            let closed = Set(planHeights.filter { $0.key.hasSuffix("closed") }.values)
+            guard planHeights.count == 76, closed.count == 1, let closedHeight = closed.first else { fatalError("plan: closed heights differ \(planHeights)") }
+            for width in [1200, 760] { for theme in ["light", "dark"] {
+                let open = planHeights["\(width) \(theme) open"]!
+                guard ["failed", "reading", "contract"].allSatisfy({ planHeights["\(width) \(theme) \($0)"] == open }), open > closedHeight,
+                      planHeights["\(width) \(theme) cursor"]! > closedHeight else {
+                    fatalError("plan: \(width) \(theme) open, failed and reading differ \(planHeights)")
+                }
+                // 7.0.54's four rows: open, reading and a failed read are one exact height (the last pane's geometry, values
+                // hidden), taller than three rows; and the same for a pane whose rows and estimates wrap, taller again.
+                let four = planHeights["\(width) \(theme) four"]!, wrap = planHeights["\(width) \(theme) wrap"]!
+                guard planHeights["\(width) \(theme) four-reading"] == four, planHeights["\(width) \(theme) four-failed"] == four,
+                      four > open, planHeights["\(width) \(theme) four-expired"]! > closedHeight,
+                      planHeights["\(width) \(theme) wrap-reading"] == wrap, planHeights["\(width) \(theme) wrap-failed"] == wrap, wrap > four else {
+                    fatalError("plan: \(width) \(theme) open, reading and failed heights differ for four or wrapped rows \(planHeights)")
+                }
+                // The colour states keep the four-row open height; the component's actual interior paint is checked separately.
+                guard ["orange-fresh", "orange-older", "orange-limit"].allSatisfy({ planHeights["\(width) \(theme) \($0)"] == four }) else {
+                    fatalError("plan: \(width) \(theme) the Claude orange states changed the open height \(planHeights)")
+                }
+            } }
+            closedByLook[look.rawValue] = closedHeight
+            try planPaintChecks(out: out, look: look)
         }
-        // A refresh never changes the height: reading and a failed read take the open height, closed is one row everywhere.
-        let closed = Set(planHeights.filter { $0.key.hasSuffix("closed") }.values)
-        guard planHeights.count == 76, closed.count == 1, let closedHeight = closed.first else { fatalError("plan: closed heights differ \(planHeights)") }
-        for width in [1200, 760] { for theme in ["light", "dark"] {
-            let open = planHeights["\(width) \(theme) open"]!
-            guard ["failed", "reading", "contract"].allSatisfy({ planHeights["\(width) \(theme) \($0)"] == open }), open > closedHeight,
-                  planHeights["\(width) \(theme) cursor"]! > closedHeight else {
-                fatalError("plan: \(width) \(theme) open, failed and reading differ \(planHeights)")
-            }
-            // 7.0.54's four rows: open, reading and a failed read are one exact height (the last pane's geometry, values
-            // hidden), taller than three rows; and the same for a pane whose rows and estimates wrap, taller again.
-            let four = planHeights["\(width) \(theme) four"]!, wrap = planHeights["\(width) \(theme) wrap"]!
-            guard planHeights["\(width) \(theme) four-reading"] == four, planHeights["\(width) \(theme) four-failed"] == four,
-                  four > open, planHeights["\(width) \(theme) four-expired"]! > closedHeight,
-                  planHeights["\(width) \(theme) wrap-reading"] == wrap, planHeights["\(width) \(theme) wrap-failed"] == wrap, wrap > four else {
-                fatalError("plan: \(width) \(theme) open, reading and failed heights differ for four or wrapped rows \(planHeights)")
-            }
-            // Claude orange: the colour changes nothing in the layout (all three states draw at the four-row open height), a
-            // fresh pair of Claude bars is orange, an older pair is faded (only the two chips keep the full orange), and a pair
-            // at its limit draws the native danger fill (again only the chips are orange).
-            let fresh = orangeCounts["\(width) \(theme) orange-fresh"]!, older = orangeCounts["\(width) \(theme) orange-older"]!, limit = orangeCounts["\(width) \(theme) orange-limit"]!
-            guard ["orange-fresh", "orange-older", "orange-limit"].allSatisfy({ planHeights["\(width) \(theme) \($0)"] == four }) else {
-                fatalError("plan: \(width) \(theme) the Claude orange states changed the open height \(planHeights)")
-            }
-            guard older > 0, limit > 0, fresh >= 4 * older, fresh >= 4 * limit else {
-                fatalError("plan: \(width) \(theme) Claude orange pixels: fresh \(fresh), older \(older), limit \(limit) (older bars must fade and limits must not be orange; the chips stay orange)")
-            }
-        } }
+        COSLook.set(previousLook); COSLook.applyChosen()
+        let closedAcrossLooks = Set(closedByLook.values)
+        guard closedAcrossLooks.count == 1, let closedHeight = closedAcrossLooks.first else {
+            fatalError("plan: closed height differs across looks \(closedByLook)")
+        }
         // Lead 13:44: the store itself, run here because this harness compiles the view. Two triggers while a read is in
         // flight send one request; a failed read keeps nothing from before; an offscreen store never reads.
         @MainActor final class PlanProbe { var calls: [Bool] = []; var fail = false; var release = false; var done = false; var returned = 0; var active = 0; var most = 0 }
@@ -514,7 +593,7 @@ import SwiftUI
         print("PASS: plan store executed: an ordinary trigger in flight is answered by that read; Refresh follows it once, never beside it; a failed read keeps nothing; offscreen never reads")
         print("PASS: plan ruler heights: closed \(closedHeight) pt everywhere; open, failed and reading equal at each width and theme")
         print("PASS: plan Cursor line (server 7.0.45 output, switched on) decodes, is the closest, draws its ruler, and keeps the closed row's height")
-        print("PASS: plan Claude orange: both Claude rows' bars orange when fresh, faded when older, the danger fill at a limit; chips orange throughout; no height change \(orangeCounts.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))")
+        print("PASS: plan Claude orange: bar paint: each provider's open and closed bar matches an independent same-path rendered fresh/.55-older/native-danger control in Amber/Espresso and light/dark; unused rails remain unchanged; pane heights stable")
         print("PASS: plan four rows (server 7.0.54): open, reading and a failed read are one exact height, as is a pane whose rows and estimates wrap; an ended pause renders")
         for dark in [false, true] {
             let detail = SessionUsageInspector(title: "Saturday, Oct 24, 2026", rows: rows.filter { $0.day == month + "-24" }, excludingCacheReads: false, measure: .tokens,
