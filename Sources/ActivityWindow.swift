@@ -9534,14 +9534,25 @@ extension ActivityWindow {
             + ActivitySection.allCases.map { ($0.rawValue, $0, $0.title) }
         // The rail reads the same folded counts as the headline and the Needs you header, so the three never disagree under quiet hours.
         let railCounts = todayBriefCounts(frame, now: now)
+        // Latest displayed-read validity only: this does not assert a90-second freshness TTL.
+        let moleculeSessions = todaySessions()
+        let moleculeActivity = COSMoleculeActivity(
+            hasTrustedCurrentSessionRead: todaySourceInputs().sessions == .answered,
+            isWorking: moleculeSessions.contains(where: TodayHome.isWorking),
+            isWaiting: moleculeSessions.contains(where: TodayHome.isWaiting))
+        let moleculePlayback = COSMoleculePlayback(
+            isVisible: today.windowVisible,
+            isLocked: model.screenLocked, isDisplayAsleep: model.displayAsleep,
+            isPlaybackOwner: !settingsHubShowing && !showingSettings)
+
         return VStack(alignment: mode == .full ? .leading : .center, spacing: mode == .full ? 4 : 6) {
             HStack(spacing: 10) {
                 if mode == .full {
-                    COSLockupView(height: 20).foregroundStyle(TodayInk.ink)
+                    COSMoleculeRailMark(form: .full, activity: moleculeActivity, playback: moleculePlayback).foregroundStyle(TodayInk.ink)
                     Text("Control").font(COSType.display(20, weight: .medium)).foregroundStyle(TodayInk.ink)
                 } else {
-                    Image(nsImage: COSBrand.svg("COSMark")).renderingMode(.template).resizable().scaledToFit()
-                        .frame(width: 22, height: 24).foregroundStyle(TodayInk.mark).accessibilityHidden(true)
+                    COSMoleculeRailMark(form: .compact, activity: moleculeActivity, playback: moleculePlayback)
+                        .foregroundStyle(TodayInk.mark).accessibilityHidden(true)
                 }
             }
             .padding(mode == .full ? EdgeInsets(top: 4, leading: 12, bottom: 18, trailing: 12) : EdgeInsets(top: 0, leading: 0, bottom: 14, trailing: 0))

@@ -19,4 +19,5 @@ HOME_DIR="$DIR/cos-today-render home.ü"
 mkdir -p "$DIR/Fonts" "$HOME_DIR"
 cp "$ROOT/Resources/Fonts/"*.ttf "$DIR/Fonts/"
 cp "$ROOT/Resources/"*.svg "$DIR/"   # the lockup and the provider marks, found beside the binary as in the app bundle
+cp -R "$ROOT/Resources/MoleculeMarks" "$DIR/"   # 0.5.402: the molecule's six PNGs, as Contents/Resources/MoleculeMarks
 CFFIXED_USER_HOME="$HOME_DIR" HOME="$HOME_DIR" COS_CONTROL_TEST_HOME="$HOME_DIR" "$DIR/today-render" "$OUT" 2>"$DIR/stderr.log" || { cat "$DIR/stderr.log" >&2; exit 1; }

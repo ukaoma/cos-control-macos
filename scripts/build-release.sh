@@ -52,7 +52,7 @@ mkdir -p "$BUILD_DIR" "$APP/Contents/MacOS" "$APP/Contents/Resources" "$DIST_DIR
   "$ROOT/Sources/COSMotion.swift" \
   "$ROOT/Sources/COSConfirm.swift" \
   "$ROOT/Sources/Views.swift" \
-  "$ROOT/Sources/ActivityWindow.swift" "$ROOT/Sources/MessageReplyView.swift" \
+  "$ROOT/Sources/ActivityWindow.swift" "$ROOT/Sources/COSMoleculeCore.swift" "$ROOT/Sources/COSMoleculeMark.swift" "$ROOT/Sources/MessageReplyView.swift" \
   "$ROOT/Sources/ActivityMeetings.swift" "$ROOT/Sources/MeetingSpeakerPolicy.swift" "$ROOT/Sources/MeetingAskCore.swift" "$ROOT/Sources/MeetingAsk.swift" \
   "$ROOT/Sources/COSMarkdownParser.swift" "$ROOT/Sources/COSMarkdown.swift" \
   "$ROOT/Sources/SessionLiveFeed.swift" "$ROOT/Sources/SessionPreviews.swift" "$ROOT/Sources/TodaySummaryHeadline.swift" "$ROOT/Sources/LensAnswerStructure.swift" "$ROOT/Sources/SessionReplyLinks.swift" "$ROOT/Sources/LiveTranscript.swift" "$ROOT/Sources/DropIt.swift" "$ROOT/Sources/DropItViews.swift" "$ROOT/Sources/DropItP2.swift" "$ROOT/Sources/DropItP2Views.swift" "$ROOT/Sources/CalendarSource.swift" "$ROOT/Sources/CalendarSnapshotCore.swift" "$ROOT/Sources/WebKeyCore.swift" "$ROOT/Sources/WebKeyViews.swift" \
@@ -76,6 +76,9 @@ cp "$ROOT/Resources/COSMark.svg" "$APP/Contents/Resources/COSMark.svg"
 # the contract loads and rasterizes each one.
 cp "$ROOT/Resources/mark-"*.svg "$APP/Contents/Resources/"
 cp "$ROOT/Resources/COSLockup.svg" "$APP/Contents/Resources/COSLockup.svg"
+# Exact accepted six PNG assets in the loader's named subdirectory.
+mkdir -p "$APP/Contents/Resources/MoleculeMarks"
+cp "$ROOT/Resources/MoleculeMarks/"*.png "$APP/Contents/Resources/MoleculeMarks/"
 # Third-party licenses (PermissionFlow, MIT) travel with the code that uses them.
 mkdir -p "$APP/Contents/Resources/ThirdParty"
 cp -R "$ROOT/Resources/ThirdParty/." "$APP/Contents/Resources/ThirdParty/"

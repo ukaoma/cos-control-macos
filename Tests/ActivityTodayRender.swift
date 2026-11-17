@@ -49,6 +49,17 @@ import SwiftUI
         // and one file, at the window's narrow and wide sizes.
         try render(.prepRows, width: 920, height: 1900, name: "today-prep-rows-920")
         try render(.prepRows, width: 1440, height: 1240, name: "today-prep-rows-1440")
+        // 0.5.402 (Miles 2026-11-17 08:37): the native molecule on the busy day (two sessions working, the read answered), in
+        // both looks: 760x560 shows the compact rail's mark, 1440x900 the full lockup with the molecule; the Running rows carry
+        // the static mark. Each is drawn dark and light. The look is the applied one (COSLook), set before the window exists.
+        for look in COSLook.allCases {
+            UserDefaults.standard.set(look.rawValue, forKey: COSLook.defaultsKey)
+            UserDefaults.standard.set(look.rawValue, forKey: COSLook.appliedKey)
+            try render(.busy, width: 760, height: 560, name: "molecule-760x560-\(look.rawValue)")
+            try render(.busy, width: 1440, height: 900, name: "molecule-1440x900-\(look.rawValue)")
+        }
+        UserDefaults.standard.set(COSLook.amber.rawValue, forKey: COSLook.defaultsKey)
+        UserDefaults.standard.set(COSLook.amber.rawValue, forKey: COSLook.appliedKey)
         UserDefaults.standard.set(true, forKey: TodayHome.quietHoursKey)
         // The fold reads the real clock (the window's own tick), so these two fold only after 6 PM, before 6 AM or on a weekend. 0.5.361: the busy
         // day has real tier 2 to 5 needs (voices, a meeting to review, Work's move, older suggestions), so the rail, the headline and the Needs you
