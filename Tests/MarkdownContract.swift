@@ -342,6 +342,17 @@ struct MarkdownContract {
         }
         let notSelf = COSMarkdownParser.inline("[link](http://127.0.0.1:8080/control#/meetings/live/\(id))", routes: true, selfAPI: api)
         expect(links(notSelf) == [URL(string: "http://127.0.0.1:8080/control#/meetings/live/\(id)")!] && String(notSelf.characters) == "link", "[self url] any other web link stays as it was")
+        // X1's fixture, byte for byte: this morning's reply as the 7.0.55 thread routes serve it (projected at read).
+        let fixtureID = "meeting_1700000000000_abc123", fixtureURL = URL(string: "cos-route:meetings/live/meeting_1700000000000_abc123")!
+        let fixture = "The live Tuesday Tune-Up is still recording. Open it here:\n\n[Open the live meeting](cos-route:meetings/live/meeting_1700000000000_abc123)\n\nFrom your phone, same page:\n\n[Open the live meeting](cos-route:meetings/live/meeting_1700000000000_abc123)\n\nThat link is this recording."
+        let blocks = COSMarkdownParser.parse(fixture)
+        expect(blocks.count == 5 && blocks.allSatisfy { if case .paragraph = $0 { return true } else { return false } }, "[fixture] five paragraphs: \(blocks)")
+        let drawn = blocks.map { block -> AttributedString in if case .paragraph(let text) = block { return COSMarkdownParser.inline(text, routes: true) } else { return AttributedString() } }
+        expect(drawn.map { String($0.characters) } == ["The live Tuesday Tune-Up is still recording. Open it here:", "Open the live meeting", "From your phone, same page:", "Open the live meeting", "That link is this recording."],
+               "[fixture] the words are kept and each route reads Open the live meeting: \(drawn.map { String($0.characters) })")
+        expect(drawn.flatMap(links) == [fixtureURL, fixtureURL] && ControlRoute.parse(fixtureURL) == .liveMeeting(fixtureID), "[fixture] two route links to his meeting: \(drawn.flatMap(links))")
+        let fenced = COSMarkdownParser.parse("Type this:\n```\n[Open the live meeting](cos-route:meetings/live/\(fixtureID))\n```")
+        expect(fenced == [.paragraph("Type this:"), .code("[Open the live meeting](cos-route:meetings/live/\(fixtureID))")], "[fixture] inside a fence the token is a code block, never drawn as a link: \(fenced)")
         let noAPI = COSMarkdownParser.inline("[link](http://127.0.0.1:3141/control#/meetings/live/\(id))", routes: true)
         expect(links(noAPI) == [URL(string: "http://127.0.0.1:3141/control#/meetings/live/\(id)")!], "[self url] without selfAPI a self URL is an ordinary web link")
     }
