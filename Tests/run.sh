@@ -1674,6 +1674,13 @@ zsh "$ROOT/Tests/run-today-summary-headline.sh"
 /usr/bin/python3 "$ROOT/Tests/kit-compile.py" "$ROOT/Tests/compile-guard.sh" swiftc -target "$TARGET" -swift-version 6 -strict-concurrency=complete -parse-as-library \
   "$ROOT/Sources/COSMoleculeCore.swift" "$ROOT/Tests/molecule-policy-checks.swift" -o "$TMP/molecule-policy"
 "$TMP/molecule-policy"
+# 0.5.402 (T1's slot and D4's second merge, 2026-11-17): the mark in the whole app. Frames grouped as the accepted strip's cells,
+# the wordmark unchanged, live stepping, still when hidden or not the owner, Settings never the owner. A scratch home, no window.
+MOLECULE_OUT="$(zsh "$ROOT/Tests/run-molecule-mark.sh" "$TMP/molecule-mark")" || { print -r -- "$MOLECULE_OUT"; exit 1; }
+print -r -- "$MOLECULE_OUT"
+[[ "$MOLECULE_OUT" == *"molecule mark checks: all passed"* ]] || { print -u2 "the molecule mark checks did not finish"; exit 1; }
+MOLECULE_OK="$(print -r -- "$MOLECULE_OUT" | grep -c '^ok: ' || true)"
+(( MOLECULE_OK >= 14 )) || { print -u2 "the molecule mark ran $MOLECULE_OK checks (expected at least 14)"; exit 1; }
 
 # 0.5.389 lane D4 section 8: a turn that ended with a question shows its ask and reply choices (TurnEndAskChecks and pins).
 zsh "$ROOT/Tests/run-turn-end-ask.sh"
