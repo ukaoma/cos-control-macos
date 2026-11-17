@@ -345,7 +345,9 @@ struct DropItThread: View {
         guard url.scheme?.lowercased() == ControlRoute.scheme else { return .systemAction }
         guard let route = ControlRoute.parse(url) else { store.line = DropIt.routeUnknownLine; return .discarded }
         let open = actions.hooks.openRoute
-        Task { @MainActor in store.line = await open(route) }
+        // The window answers a reason, or nil: it opened (and cleared the line itself), or the tap went stale. A nil never
+        // writes, so a late answer to an older tap cannot wipe a newer tap's line (Codex 12:17).
+        Task { @MainActor in if let line = await open(route) { store.line = line } }
         return .handled
     }
 

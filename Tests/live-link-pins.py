@@ -81,7 +81,7 @@ need(in_order(action,
               "guard url.scheme?.lowercased() == ControlRoute.scheme else { return .systemAction }",
               "guard let route = ControlRoute.parse(url) else { store.line = DropIt.routeUnknownLine; return .discarded }",
               "let open = actions.hooks.openRoute",
-              "Task { @MainActor in store.line = await open(route) }",
+              "Task { @MainActor in if let line = await open(route) { store.line = line } }",
               "return .handled"),
      "[open] any-case cos-route: unparsable is discarded with a line; parsed goes to the window and is handled")
 need(action.count(".systemAction") == 1,
@@ -94,15 +94,28 @@ route = block(win, "func dropItOpenRoute(_ route: ControlRoute) async -> String?
 need(in_order(route,
               "case .liveMeeting(let id):",
               "guard model.liveTranscriptEnabled else { return DropIt.routeLiveOffLine }",
+              "dropItRouteRequest += 1",
+              "let request = dropItRouteRequest",
               "await model.pollLiveTranscriptOnce()",
+              "guard request == dropItRouteRequest, section == .messages, model.dropItChatRouteActive, !showingSettings else { return nil }",
               "guard model.liveTranscriptEnabled else { return DropIt.routeLiveOffLine }",
               "guard model.liveTranscriptReason == nil else { return DropIt.routeUncheckedLine }",
               "guard model.liveTranscriptRows.contains(where: { $0.sessionId == id && $0.phase == .live }) else { return DropIt.routeNotLiveLine }",
+              "model.dropIt.line = nil",
               "todayOpen(.liveView(id))",
               "dropItCameBack = DropIt.cameBack",
               "return nil"),
      "[window] setting first, one fresh read, unchecked or not live says so, else Meetings on that meeting with the way back")
 need(route.count("pollLiveTranscriptOnce") == 1, "[window] exactly one read of the live list per tap")
+# Codex 12:17: a read that finishes late (he moved, or tapped again) opens nothing and says nothing.
+sel = block(win, "    private func select(_ requested: ActivitySection) {", "\n    }\n")
+need("dropItRouteRequest += 1" in sel and "@State private var dropItRouteRequest = 0" in win,
+     "[stale] any section change moves the route request on")
+need(route.find("guard request == dropItRouteRequest") > route.find("await model.pollLiveTranscriptOnce()") > 0
+     and route.find("guard request == dropItRouteRequest") < route.find("todayOpen(") ,
+     "[stale] the newest-tap and still-in-the-chat check sits after the read and before anything opens")
+need(action.count("store.line =") == 2 and "store.line = await" not in action,
+     "[stale] the open action writes a line only when the window answers one, never a nil over a newer line")
 need("openRoute: { route in await dropItOpenRoute(route) }," in win and "selfAPI: { model.status.apiURL })" in win,
      "[window] the chat's hooks carry the route opener and this Mac's server address")
 live_view = block(win, "case .liveView(let id):", "case .messages")

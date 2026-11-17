@@ -616,6 +616,9 @@ struct ActivityWindow: View {
     @State private var memoriesOpenView: String?
     /// 0.5.371: set by a deep link from the COS chat (dropItOpen); the strip on the pane it opened, and the way back.
     @State private var dropItCameBack: String?
+    /// 0.5.402 (Codex 12:17): the newest route tap from the COS chat. A new tap or any section change (select) moves it on,
+    /// so a live-list read that finishes late, after he went elsewhere or tapped again, opens nothing and says nothing.
+    @State private var dropItRouteRequest = 0
     /// 0.5.362: counts the times ⌘K asked the Memories page for a view, so the page, already open and read once, is told again.
     @State private var memoriesViewRequest = 0
     /// One indicator that travels between tabs instead of six that blink.
@@ -1553,6 +1556,7 @@ struct ActivityWindow: View {
     private func select(_ requested: ActivitySection) {
         showingSettings = false
         dropItCameBack = nil
+        dropItRouteRequest += 1
         if taskDetail != nil { requestCloseTaskDetail(); return }
         memoriesOpenView = nil
         if !isolatedWorkPreview { showingLinkedSession = false; historicalWorkID = nil }
@@ -11691,14 +11695,20 @@ extension ActivityWindow {
     /// live list, because the chat does not keep it fresh (it polls only while a Meetings view is on screen), so the list on
     /// hand cannot decide "not live". Live: Meetings on that meeting (todayOpen switches section first, then opens) with the
     /// "Opened from your COS chat." way back, and no line. Not live or not found, or the read failed: the line says which.
+    /// 0.5.402 (Codex 12:17): the read takes up to 10 s. After it, only the newest tap acts, and only while he is still in
+    /// the COS chat with Settings closed; otherwise nil (nothing opens, the chat's line is left alone).
     func dropItOpenRoute(_ route: ControlRoute) async -> String? {
         switch route {
         case .liveMeeting(let id):
             guard model.liveTranscriptEnabled else { return DropIt.routeLiveOffLine }
+            dropItRouteRequest += 1
+            let request = dropItRouteRequest
             await model.pollLiveTranscriptOnce()
+            guard request == dropItRouteRequest, section == .messages, model.dropItChatRouteActive, !showingSettings else { return nil }
             guard model.liveTranscriptEnabled else { return DropIt.routeLiveOffLine }
             guard model.liveTranscriptReason == nil else { return DropIt.routeUncheckedLine }
             guard model.liveTranscriptRows.contains(where: { $0.sessionId == id && $0.phase == .live }) else { return DropIt.routeNotLiveLine }
+            model.dropIt.line = nil
             todayOpen(.liveView(id))
             dropItCameBack = DropIt.cameBack
             return nil
