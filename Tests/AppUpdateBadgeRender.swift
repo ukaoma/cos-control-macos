@@ -62,20 +62,18 @@ import SwiftUI
         model.panelOpenedForUpdates()
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         if model.updateCheckInFlight { fail("model wiring", "panel open in a test model must not check") }
-        // The menu-bar gold is the panel's accent token, in both appearances.
-        for name in [NSAppearance.Name.aqua, .darkAqua] {
+        // The menu-bar gold keeps 0.5.401's accent in both looks: #89662d light, #c9a86e dark. 0.5.402 made COSPalette.accent
+        // follow the look (Amber by default) and left the menu bar icon as it was (CHANGELOG 0.5.402: "Unchanged in both looks:
+        // ... the menu bar icon"), so the gold is pinned to its own values, not to the token.
+        for (name, want) in [(NSAppearance.Name.aqua, (0.537, 0.400, 0.176)), (.darkAqua, (0.788, 0.659, 0.431))] {
             guard let appearance = NSAppearance(named: name) else { continue }
-            var a: NSColor?, b: NSColor?
-            appearance.performAsCurrentDrawingAppearance {
-                a = MenuBarIcon.updateTint.usingColorSpace(.sRGB)
-                b = NSColor(COSPalette.accent).usingColorSpace(.sRGB)
-            }
-            guard let a, let b else { fail("icon tint token", "could not resolve the colors") }
-            let same = abs(a.redComponent - b.redComponent) < 0.004 && abs(a.greenComponent - b.greenComponent) < 0.004
-                && abs(a.blueComponent - b.blueComponent) < 0.004
-            if !same { fail("icon tint token", "\(name.rawValue): menu-bar gold \(a) is not COSPalette.accent \(b)") }
+            var a: NSColor?
+            appearance.performAsCurrentDrawingAppearance { a = MenuBarIcon.updateTint.usingColorSpace(.sRGB) }
+            guard let a else { fail("icon tint", "could not resolve the color") }
+            let same = abs(a.redComponent - want.0) < 0.004 && abs(a.greenComponent - want.1) < 0.004 && abs(a.blueComponent - want.2) < 0.004
+            if !same { fail("icon tint", "\(name.rawValue): menu-bar gold \(a) is not 0.5.401's \(want)") }
         }
-        print("PASS: update-ready badge wiring (appUpdate moves the flow, the icon follows, no test check, gold = accent token)")
+        print("PASS: update-ready badge wiring (appUpdate moves the flow, the icon follows, no test check, gold = 0.5.401's fixed accent in both looks)")
     }
 
     /// QA 2026-10-09 (main-actor spin): a background check is held open by a stand-in helper while Check for updates
