@@ -6,7 +6,9 @@ so under Amber the ledger capsule's 1 pt stroke (COSPalette.line) became an opaq
 tokens. This pin fails when:
   1. SessionPet.swift reads any COSPalette token that is not on the fixed list, or reads COSInk, TodayInk or COSLook directly;
   2. it draws a COSSpinner without its own ink and track, or uses COSProgressStyle as a style (both default to look tokens);
-  3. a fixed token's definition reads a look (COSInk, COSLook, lookNSColor), or the restored tokens drift from 0.5.401's values.
+  3. a fixed token's definition reads a look (COSInk, COSLook, lookNSColor), or the restored tokens drift from 0.5.401's values;
+  4. a view the pet mounts (one level, by name) reads a look token other than as a stored-property default the pet overrides
+     with a fixed value at every construction (0.5.403: SessionPetSprite's gold, the three dictation views, COSSpinner).
 Usage: pet-fixed-colours-pins.py <checkout root>
 """
 import re
@@ -18,18 +20,13 @@ pet = (root / "Sources/SessionPet.swift").read_text()
 views = (root / "Sources/Views.swift").read_text()
 motion = (root / "Sources/COSMotion.swift").read_text()
 code = "\n".join(line for line in pet.splitlines() if not line.lstrip().startswith("//"))
-# 0.5.403: the pet's figure (SessionPetSprite in COSMotion.swift, its built-in pixel figure drawn when no art is loaded) is
-# the pet too; PetLookPixels found its gold following the look. Its body is held to the same fixed list.
-_start = motion.index("struct SessionPetSprite: View {")
-_end = motion.index("\n}\n", _start)
-code += "\n" + "\n".join(line for line in motion[_start:_end].splitlines() if not line.lstrip().startswith("//"))
 bad = []
 
 FIXED = {"espressoGold", "espressoLine", "espressoCard", "espressoRaised", "espressoAccent",
          "amber", "green", "cream", "ink", "live", "plateInk"}
 used = set(re.findall(r"\bCOSPalette\.([A-Za-z]+)\b", code))
 for token in sorted(used - FIXED):
-    bad.append(f"the pet (SessionPet.swift or SessionPetSprite) reads COSPalette.{token}, which is not a fixed pet token (a look token would recolour the pet)")
+    bad.append(f"SessionPet.swift reads COSPalette.{token}, which is not a fixed pet token (a look token would recolour the pet)")
 for name in ("COSInk.", "TodayInk.", "COSLook"):
     if name in code:
         bad.append(f"SessionPet.swift reads {name.rstrip('.')} directly; the pet uses fixed COSPalette tokens only")
@@ -67,9 +64,128 @@ for token in sorted(FIXED):
 if "static let espressoGold = Color(red: 0.79, green: 0.66, blue: 0.43)" not in views:
     bad.append("COSPalette.espressoGold is not 0.5.401's fixed gold (0.79, 0.66, 0.43)")
 
+
+# ---- 0.5.403 (lead 2026-11-18 09:4x): nothing the pet MOUNTS may resolve a look token -------------------------------
+# Every type SessionPet.swift constructs that is defined in another Sources file is read one level deep (its own struct
+# body). Its body must not read a look-following COSPalette token, COSInk, TodayInk or COSLook, except as the default of a
+# stored property (`var ink: Color = COSPalette.accent`, `var tint: DictationTint = .look`); every pet construction of that
+# type must then pass that property a fixed value (`ink: COSPalette.espressoAccent`, `tint: .pet`). Which tokens follow the
+# look is derived from the palette's own definitions (COSLook, lookNSColor, or a COSInk value built with them), so a token
+# that starts following the look later is caught without editing this list.
+SOURCES = {p.name: p.read_text() for p in sorted((root / "Sources").glob("*.swift"))}
+
+
+def strip_comments(text):
+    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("//"))
+
+
+def blocks(src, header_re):
+    for m in re.finditer(header_re, src, re.M):
+        end = src.find("\n}\n", m.start())
+        yield src[m.start(): end if end >= 0 else len(src)]
+
+
+def static_defs(block):
+    out = {}
+    for m in re.finditer(r"^\s*static (?:let|var|func) ([A-Za-z0-9_]+)\b[^\n]*(?:\n(?!\s*(?:static |///|//|\}|@))[^\n]*)*", block, re.M):
+        out.setdefault(m.group(1), m.group(0))
+    return out
+
+
+ink_defs, palette_defs = {}, {}
+for src in SOURCES.values():
+    for b in blocks(src, r"^(?:(?:private|fileprivate|public|internal) )?(?:enum|extension) COSInk\b"):
+        ink_defs.update(static_defs(b))
+    for b in blocks(src, r"^(?:(?:private|fileprivate|public|internal) )?(?:enum|extension) COSPalette\b"):
+        palette_defs.update(static_defs(b))
+LOOK_WORDS = ("COSLook", "lookNSColor")
+look_ink = {n for n, d in ink_defs.items() if any(w in d for w in LOOK_WORDS)}
+
+
+def follows_look(token, seen=()):
+    d = palette_defs.get(token)
+    if d is None:
+        return True  # unknown: fail closed
+    if any(w in d for w in LOOK_WORDS) or any(n in look_ink for n in re.findall(r"COSInk\.([A-Za-z0-9_]+)", d)):
+        return True
+    return any(follows_look(t, seen + (token,)) for t in re.findall(r"COSPalette\.([A-Za-z0-9_]+)", d)
+               if t != token and t not in seen)
+
+
+LOOK_TOKENS = {t for t in palette_defs if follows_look(t)}
+if not {"line", "card", "accent", "gold"} <= LOOK_TOKENS:
+    bad.append(f"the look-token derivation is broken: line, card, accent and gold must follow the look, got {sorted(LOOK_TOKENS)[:12]}")
+
+
+def type_body(name):
+    for fname, src in SOURCES.items():
+        if fname == "SessionPet.swift":
+            continue
+        m = re.search(r"^(?:(?:private|fileprivate|public|internal|final) )*(?:struct|class) %s\b[^\n]*\{" % re.escape(name), src, re.M)
+        if m:
+            end = src.find("\n}\n", m.start())
+            return fname, strip_comments(src[m.start(): end if end >= 0 else len(src)])
+    return None, None
+
+
+def calls(src, name):
+    for m in re.finditer(r"\b%s\(" % re.escape(name), src):
+        k = m.end() - 1; depth = 0
+        for e in range(k, len(src)):
+            if src[e] == "(":
+                depth += 1
+            elif src[e] == ")":
+                depth -= 1
+                if depth == 0:
+                    yield src[k + 1:e]
+                    break
+
+
+def look_reads(text):
+    hits = [f"COSPalette.{t}" for t in re.findall(r"\bCOSPalette\.([A-Za-z0-9_]+)\b", text) if t in LOOK_TOKENS]
+    hits += [w for w in ("COSInk.", "TodayInk.", "COSLook") if w in text]
+    return hits
+
+
+pet_code = strip_comments(pet)
+mounted = sorted(set(re.findall(r"\b([A-Z][A-Za-z0-9]+)\(", pet_code)))
+walked = []
+for name in mounted:
+    fname, body = type_body(name)
+    if body is None:
+        continue
+    walked.append(name)
+    required = {}
+    for line in body.splitlines():
+        m = re.match(r"\s*(?:(?:private|fileprivate|public|internal|@[A-Za-z]+) )*var ([A-Za-z0-9_]+): ([A-Za-z0-9_.]+) = (.+)$", line)
+        if m and (look_reads(m.group(3)) or re.search(r"(^|\W)\.look\b", m.group(3))):
+            required[m.group(1)] = m.group(2)
+            continue
+        for hit in look_reads(line):
+            bad.append(f"{name} ({fname}) is mounted by the pet and reads {hit} directly: {line.strip()[:120]}")
+    for param, ptype in required.items():
+        for args in calls(pet_code, name):
+            m = re.search(r"(?:^|[,(\s])%s:\s*([^,\n]+)" % re.escape(param), args)
+            if not m:
+                bad.append(f"the pet constructs {name} without `{param}:`, so it draws its look-following default")
+                continue
+            value = m.group(1).strip().rstrip(")")
+            if look_reads(value) or re.search(r"(^|\W)\.look\b", value):
+                bad.append(f"the pet passes {name} `{param}: {value}`, which follows the look")
+            elif value.startswith("."):  # a static value of the parameter's type, e.g. DictationTint.pet
+                _, tbody = type_body(ptype)
+                d = static_defs(tbody or "").get(value[1:], "")
+                if not d:
+                    bad.append(f"{ptype}{value} (passed by the pet to {name}) has no definition")
+                elif look_reads(d):
+                    bad.append(f"{ptype}{value} (passed by the pet to {name}) reads {look_reads(d)}")
+if not {"SessionPetSprite", "DictationListeningPill", "DictationCardView", "DictationFixEditor", "COSSpinner"} <= set(walked):
+    bad.append(f"the mounted-view walk missed a known pet mount; walked {walked}")
+
 if bad:
     for line in bad:
         print("FAIL: pet fixed colours: " + line, file=sys.stderr)
     sys.exit(1)
 print(f"PASS: pet fixed colours: SessionPet.swift reads only fixed tokens ({', '.join(sorted(used))}); "
-      "the restored line, card, raised and accent are 0.5.401's values; no look token, no default spinner")
+      "the restored line, card, raised and accent are 0.5.401's values; no look token, no default spinner; "
+      f"{len(walked)} mounted views walked ({', '.join(walked)}), none resolves a look token on the pet")

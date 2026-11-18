@@ -4600,6 +4600,8 @@ struct DictationOverlayRoot: View {
 /// One pill for both places (mock 01, 02, 03), so its meaning never changes. On the pet it sits in the ledger's slot
 /// on the card fill; above the Dock it is dark. Levels come from DictationMeterFeed, so only the pill redraws at 20 Hz.
 struct DictationListeningPill: View {
+    // 0.5.403 (lead 2026-11-18, option A): mounted on the pet and on the Dock pill, so it keeps 0.5.401's colours in every look
+    // (the pet's fixed espresso tokens); the Dictation pane keeps following the look.
     let pill: DictationPill
     @ObservedObject var meter: DictationMeterFeed
     let floating: Bool
@@ -4618,7 +4620,7 @@ struct DictationListeningPill: View {
     private var done: Bool { if case .flash(_, true) = pill { return true }; return false }
     /// 0.5.344 QA: the flash is "Learned your style: ...", whose Undo removes that rule.
     private var styleUndo: Bool { if case .flash(let label, _) = pill { return DictationStyle.isPillLabel(label) }; return false }
-    private var fill: Color { done ? COSPalette.green : (floating ? COSPalette.ink : COSPalette.card) }
+    private var fill: Color { done ? COSPalette.green : (floating ? COSPalette.ink : COSPalette.espressoCard) }
     private var ink: Color { done ? .white : (floating ? COSPalette.cream : COSPalette.plateInk) }
 
     var body: some View {
@@ -4709,7 +4711,7 @@ struct DictationListeningPill: View {
         .padding(.trailing, size.length(12))
         .padding(.vertical, size.length(6))
         .background(Capsule().fill(fill))
-        .overlay(Capsule().stroke(floating || done ? Color.clear : COSPalette.line, lineWidth: 1))
+        .overlay(Capsule().stroke(floating || done ? Color.clear : COSPalette.espressoLine, lineWidth: 1))
         .shadow(color: .black.opacity(floating ? 0.18 : 0), radius: 9, y: 6)
         .accessibilityElement(children: onFix == nil && onUndo == nil && onView == nil && onUndoPolish == nil ? .combine : .contain)
         .accessibilityLabel({ () -> String in
@@ -4803,6 +4805,8 @@ extension View {
 /// No text box (mock 04): the transcript, Copy first, Fix a word, and a ring on × that folds the card after 20 s.
 /// Hover pauses the ring. Shown with orderFrontRegardless only, so the app being typed in keeps focus.
 struct DictationCardView: View {
+    // 0.5.403 (lead 2026-11-18, option A): mounted on the pet and on the Dock pill, so it keeps 0.5.401's colours in every look
+    // (the pet's fixed espresso tokens); the Dictation pane keeps following the look.
     @ObservedObject var store: MacDictationStore
     let card: DictationCard
     let size: PetSize
@@ -4822,11 +4826,11 @@ struct DictationCardView: View {
                 Spacer(minLength: 0)
                 Button { store.dismissCard() } label: {
                     ZStack {
-                        Circle().stroke(COSPalette.line, lineWidth: 1)
+                        Circle().stroke(COSPalette.espressoLine, lineWidth: 1)
                         TimelineView(.periodic(from: .now, by: reduceMotion ? 1 : 0.1)) { context in
                             Circle()
                                 .trim(from: 0, to: card.countdown.fraction(at: context.date))
-                                .stroke(COSPalette.gold, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                                .stroke(COSPalette.espressoGold, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
                         }
                         Image(systemName: "xmark").font(.system(size: size.typeSize(8), weight: .semibold)).foregroundStyle(.secondary)
@@ -5223,6 +5227,8 @@ struct DictationEditedTag: View {
 /// into the one COS dictionary that G2 meetings, Mac recordings and dictation already use, so the fix follows Miles
 /// everywhere from the next sentence. Recent corrections show what was learned, from where and when, each with Undo.
 struct DictationFixEditor: View {
+    // 0.5.403 (lead 2026-11-18, option A): mounted on the pet and on the Dock pill, so it keeps 0.5.401's colours in every look
+    // (the pet's fixed espresso tokens); the Dictation pane keeps following the look.
     @ObservedObject var store: MacDictationStore
     @ObservedObject var dictionary: TranscriptionDictionaryStore
     let record: DictationRecord
@@ -5262,9 +5268,9 @@ struct DictationFixEditor: View {
                     .disabled(store.fixSelection == nil || store.fixSaving)
                     .padding(.horizontal, size.length(9))
                     .padding(.vertical, size.length(5))
-                    .background(COSPalette.card, in: RoundedRectangle(cornerRadius: size.length(8), style: .continuous))
+                    .background(COSPalette.espressoCard, in: RoundedRectangle(cornerRadius: size.length(8), style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: size.length(8), style: .continuous)
-                        .stroke(fieldFocused ? COSPalette.gold.opacity(0.7) : COSPalette.line, lineWidth: 1))
+                        .stroke(fieldFocused ? COSPalette.espressoGold.opacity(0.7) : COSPalette.espressoLine, lineWidth: 1))
                 HStack(spacing: size.length(8)) {
                     Button(store.fixSaving ? "Saving…" : "Save to dictionary") { store.saveFix(to: dictionary) }
                         .buttonStyle(DictationButtonStyle(primary: true, size: size))
@@ -5293,8 +5299,8 @@ struct DictationFixEditor: View {
                 }
             }
             .padding(size.length(10))
-            .background(COSPalette.gold.opacity(0.14), in: RoundedRectangle(cornerRadius: size.length(10), style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: size.length(10), style: .continuous).stroke(COSPalette.gold.opacity(0.45), lineWidth: 1))
+            .background(COSPalette.espressoGold.opacity(0.14), in: RoundedRectangle(cornerRadius: size.length(10), style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: size.length(10), style: .continuous).stroke(COSPalette.espressoGold.opacity(0.45), lineWidth: 1))
 
             HStack(spacing: size.length(5)) {
                 Circle().fill(COSPalette.amber).frame(width: size.length(6), height: size.length(6))
@@ -5329,7 +5335,7 @@ struct DictationFixEditor: View {
             // 0.5.318 Suggest only: what COS noticed you fix, here where Fix a word lives (Miles 13:31).
             if !store.suggestions.suggestions.isEmpty {
                 HStack(spacing: size.length(5)) {
-                    Circle().fill(COSPalette.gold).frame(width: size.length(6), height: size.length(6))
+                    Circle().fill(COSPalette.espressoGold).frame(width: size.length(6), height: size.length(6))
                     Text("SUGGESTED FROM YOUR EDITS")
                         .font(COSType.mono(size.typeSize(8), weight: .bold))
                         .kerning(0.5)

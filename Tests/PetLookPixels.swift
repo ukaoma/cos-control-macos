@@ -11,6 +11,8 @@ import Foundation
 ///   2. RING: a capsule stroked with COSPalette.espressoLine in Amber equals one stroked with 0.5.401's literal line colour.
 ///   3. PET: the pet column at rest (ledger bar and caption, sprite) in Amber equals Espresso on every pixel that is stable
 ///      between two renders of the same look (animation is masked out, and the mask must cover most of the image).
+///   4. DICTATION (0.5.403): the listening pill (as the pet builds it) and the dictation card equal across the looks. The
+///      fix editor needs a stored record and is held by pet-fixed-colours-pins.py only.
 /// Run: Tests/run-pet-look-pixels.sh [output dir]
 @main @MainActor
 struct PetLookPixels {
@@ -138,6 +140,29 @@ struct PetLookPixels {
             let pet = differing(petE1, petA1, mask: mask)
             check(pet == 0, "pet colours", "\(mode): the pet in Amber differs from Espresso (0.5.401) on \(pet) of \(stable) stable px (PNGs in \(output.path))")
             summary.append("\(mode): control \(control) px differ, ring 0, pet 0 of \(stable) stable px (\(drawn) drawn)")
+
+            // 4. 0.5.403 (lead 09:5x, option A): the dictation views the pet mounts (and the Dock pill mounts) keep 0.5.401's
+            //    colours: the listening pill as the pet builds it (floating: false) and the dictation card match across looks.
+            let petSize = PetSize(preset: .medium, customPixels: PetSize.mediumPixels)
+            let failure = DictationCard(kind: .failed("No speech engine is set up on this Mac.", action: .openTranscriptionSettings),
+                                        recordID: nil, text: "", countdown: DictationCountdown(start: Date()))
+            let meter = DictationMeterFeed()
+            let dictationViews = VStack(spacing: 12) {
+                DictationListeningPill(pill: .listening(since: Date()), meter: meter, floating: false, size: petSize, reduceMotion: true)
+                DictationCardView(store: model.dictation, card: failure, size: petSize, reduceMotion: true)
+            }.padding(12).background(Color.white)
+            let dsize = NSSize(width: 360, height: 220)
+            setLook(.espresso)
+            let dE = (1...2).map { draw(dictationViews, size: dsize, dark: dark, name: "dictation-espresso-\($0)", output: output) }
+            setLook(.amber)
+            let dA = (1...2).map { draw(dictationViews, size: dsize, dark: dark, name: "dictation-amber-\($0)", output: output) }
+            var dmask = stableMask(dE[0], dE[1]); let dmaskA = stableMask(dA[0], dA[1])
+            for i in dmask.indices { dmask[i] = dmask[i] && dmaskA[i] }
+            let dstable = dmask.filter { $0 }.count
+            check(dstable * 10 >= dmask.count * 8, "dictation stable pixels", "\(mode): only \(dstable) of \(dmask.count) dictation pixels are stable")
+            let dpet = differing(dE[0], dA[0], mask: dmask)
+            check(dpet == 0, "dictation on the pet", "\(mode): the pet's dictation pill and card differ between the looks on \(dpet) of \(dstable) stable px")
+            summary.append("\(mode) dictation: pill and card 0 of \(dstable) stable px")
         }
         print("PASS: pet look pixels: the session pet draws 0.5.401's colours in Amber and Espresso; " + summary.joined(separator: "; "))
     }
