@@ -101,7 +101,9 @@ import Vision
             var buttons: [String: CGRect] = [:]
             for name in targets {
                 guard let measure = measure(name, lines: lines, rep: rep, size: size, appearance: word) else {
-                    fatalError("could not find \u{201C}\(name)\u{201D}, its icon and its words in the panel (\(word)); read: \(lines.map(\.text))")
+                    // Loud when nothing measures as a button: how many places the name was read, so a look that hid the real
+                    // button cannot pass by matching other words (lead 18:5x).
+                    fatalError("could not find \u{201C}\(name)\u{201D}, its icon and its words in the panel (\(word)); the name was read in \(blocks(name, lines: lines).count) place(s), none measuring as a button; read: \(lines.map(\.text))")
                 }
                 buttons[name] = measure.button
                 out.append(measure)
@@ -169,22 +171,34 @@ import Vision
     /// The words' block: a line that ends with the whole name, or (wrapped) a line ending with its first words and the
     /// line right under it holding the rest. Vision may read the icon as a character or two of the line: the icon's
     /// gap is found in the pixels, not from this box.
-    static func block(_ name: String, lines: [Line]) -> (CGRect, Int)? {
-        if let whole = lines.first(where: { $0.text.hasSuffix(name) }) { return (whole.box, 1) }
+    /// Every place the name is read, in reading order: whole lines first, then a name split over two lines. The panel can
+    /// show the same words outside a button too (0.5.402 Amber dark: the status list's "Work folder" label read clearly and
+    /// came first, so the old single answer measured a row with no hairline and no icon). measure() takes the first of these
+    /// that measures as a button; its thresholds are unchanged.
+    static func blocks(_ name: String, lines: [Line]) -> [(CGRect, Int)] {
+        var found = lines.filter { $0.text.hasSuffix(name) }.map { ($0.box, 1) }
         let words = name.split(separator: " ").map(String.init)
-        for split in 1..<words.count {
+        for split in 1..<max(1, words.count) {
             let head = words[..<split].joined(separator: " "), tail = words[split...].joined(separator: " ")
             for first in lines where first.text.hasSuffix(head) {
-                guard let second = lines.first(where: { $0.text == tail && $0.box.minY > first.box.minY && $0.box.minY - first.box.maxY < 10
-                                                          && $0.box.minX < first.box.maxX && $0.box.maxX > first.box.minX }) else { continue }
-                return (first.box.union(second.box), 2)
+                if let second = lines.first(where: { $0.text == tail && $0.box.minY > first.box.minY && $0.box.minY - first.box.maxY < 10
+                                                      && $0.box.minX < first.box.maxX && $0.box.maxX > first.box.minX }) {
+                    found.append((first.box.union(second.box), 2))
+                }
             }
+        }
+        return found
+    }
+
+    static func measure(_ name: String, lines: [Line], rep: NSBitmapImageRep, size: CGSize, appearance: String) -> Measure? {
+        for (words, count) in blocks(name, lines: lines) {
+            if let found = measure(name, words: words, count: count, rep: rep, size: size, appearance: appearance) { return found }
         }
         return nil
     }
 
-    static func measure(_ name: String, lines: [Line], rep: NSBitmapImageRep, size: CGSize, appearance: String) -> Measure? {
-        guard let (words, count) = block(name, lines: lines) else { return nil }
+    /// One candidate: the button's fill, its hairlines, the gap and the icon, with the same thresholds as before.
+    static func measure(_ name: String, words: CGRect, count: Int, rep: NSBitmapImageRep, size: CGSize, appearance: String) -> Measure? {
         let scale = CGFloat(rep.pixelsWide) / size.width
         let point = Int(scale.rounded())
         let rows = Int(words.minY * scale)..<Int(words.maxY * scale)
