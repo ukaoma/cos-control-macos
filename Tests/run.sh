@@ -5294,7 +5294,7 @@ need("if let sent = model.petSentText" in card_src and ".transition(" in card_sr
 need(".focused($composerFocused)" in card_src and ".onSubmit { model.sendPetMessage() }" in card_src
      and ".onExitCommand { model.escapePetComposer() }" in card_src,
      "the field lost focus, Return-to-send or Escape")
-need(".stroke(accepted ? COSPalette.gold : COSPalette.line" in card_src,
+need(".stroke(accepted ? COSPalette.espressoGold : COSPalette.line" in card_src,  # 0.5.402: the pet keeps the espresso gold in both looks
      "the card no longer goes gold on acceptance")
 need("composerCard(target)" in body_code and "petComposeTarget" in body_code,
      "the card is not mounted in the pet's column")
@@ -6315,8 +6315,8 @@ for token, light, dark in (("accentNS", "red: 0.537, green: 0.400, blue: 0.176",
                            ("dangerNS", "red: 0.647, green: 0.278, blue: 0.196", "red: 0.910, green: 0.643, blue: 0.580"),
                            ("mutedNS", "red: 0.455, green: 0.447, blue: 0.427", "red: 0.733, green: 0.682, blue: 0.604"),
                            ("raisedNS", "red: 0.933, green: 0.910, blue: 0.867", "red: 0.188, green: 0.153, blue: 0.122")):
-    i = views.find(f"static let {token} = adaptiveNSColor(")
-    block = views[i:i + 260] if i >= 0 else ""
+    i = views.find(f"static let {token} = ")
+    block = views[i:views.find("static let ", i + 11)] if i >= 0 else ""; block = block[block.find("espresso:"):] if block.startswith(f"static let {token} = lookNSColor(") and "espresso:" in block else block  # 0.5.402: a look token's Espresso branch keeps these values
     if light not in block or dark not in block:
         fail(f"COSInk.{token} must be adaptive with light ({light}) and dark ({dark}), the Memories theme values")
 for decl in ("static let accent = Color(nsColor: COSInk.accentNS)", "static let danger = Color(nsColor: COSInk.dangerNS)",
