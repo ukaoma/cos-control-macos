@@ -18,13 +18,18 @@ pet = (root / "Sources/SessionPet.swift").read_text()
 views = (root / "Sources/Views.swift").read_text()
 motion = (root / "Sources/COSMotion.swift").read_text()
 code = "\n".join(line for line in pet.splitlines() if not line.lstrip().startswith("//"))
+# 0.5.403: the pet's figure (SessionPetSprite in COSMotion.swift, its built-in pixel figure drawn when no art is loaded) is
+# the pet too; PetLookPixels found its gold following the look. Its body is held to the same fixed list.
+_start = motion.index("struct SessionPetSprite: View {")
+_end = motion.index("\n}\n", _start)
+code += "\n" + "\n".join(line for line in motion[_start:_end].splitlines() if not line.lstrip().startswith("//"))
 bad = []
 
 FIXED = {"espressoGold", "espressoLine", "espressoCard", "espressoRaised", "espressoAccent",
          "amber", "green", "cream", "ink", "live", "plateInk"}
 used = set(re.findall(r"\bCOSPalette\.([A-Za-z]+)\b", code))
 for token in sorted(used - FIXED):
-    bad.append(f"SessionPet.swift reads COSPalette.{token}, which is not a fixed pet token (a look token would recolour the pet)")
+    bad.append(f"the pet (SessionPet.swift or SessionPetSprite) reads COSPalette.{token}, which is not a fixed pet token (a look token would recolour the pet)")
 for name in ("COSInk.", "TodayInk.", "COSLook"):
     if name in code:
         bad.append(f"SessionPet.swift reads {name.rstrip('.')} directly; the pet uses fixed COSPalette tokens only")

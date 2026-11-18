@@ -928,7 +928,7 @@ struct SessionPetSprite: View {
                             )
                         }
                         let ink = COSPalette.ink
-                        let gold = COSPalette.gold
+                        let gold = COSPalette.espressoGold  // 0.5.403: the built-in figure keeps 0.5.401's gold in every look
                         let cream = COSPalette.cream
                         let visor = Color(red: 0.18, green: 0.12, blue: 0.08)
                         cell(3, 2, 10, 7, ink)
