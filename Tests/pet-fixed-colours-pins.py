@@ -7,8 +7,9 @@ tokens. This pin fails when:
   1. SessionPet.swift reads any COSPalette token that is not on the fixed list, or reads COSInk, TodayInk or COSLook directly;
   2. it draws a COSSpinner without its own ink and track, or uses COSProgressStyle as a style (both default to look tokens);
   3. a fixed token's definition reads a look (COSInk, COSLook, lookNSColor), or the restored tokens drift from 0.5.401's values;
-  4. a view the pet mounts (one level, by name) reads a look token other than as a stored-property default the pet overrides
-     with a fixed value at every construction (0.5.403: SessionPetSprite's gold, the three dictation views, COSSpinner).
+  4. a view the pet mounts, or a type or View modifier that view uses (two levels, by name), reads a look token other than as
+     a stored-property default overridden with a fixed value at every construction (0.5.403: SessionPetSprite's gold, the
+     three dictation views, COSSpinner, the dictation surface and button style).
 Usage: pet-fixed-colours-pins.py <checkout root>
 """
 import re
@@ -148,13 +149,25 @@ def look_reads(text):
 
 
 pet_code = strip_comments(pet)
-mounted = sorted(set(re.findall(r"\b([A-Z][A-Za-z0-9]+)\(", pet_code)))
-walked = []
-for name in mounted:
-    fname, body = type_body(name)
-    if body is None:
-        continue
-    walked.append(name)
+
+
+def view_extension_funcs():
+    """Every `func name(` declared inside an `extension View` block in Sources, with its body (to the next declaration)."""
+    out = {}
+    for fname, src in SOURCES.items():
+        for b in blocks(src, r"^extension View\b"):
+            for m in re.finditer(r"^    (?:@[A-Za-z]+ )*(?:(?:private|fileprivate|public|internal) )?func ([A-Za-z0-9_]+)\(", b, re.M):
+                nxt = re.search(r"^    (?:@[A-Za-z]+ )*(?:(?:private|fileprivate|public|internal) )?(?:func|var|static) ", b[m.end():], re.M)
+                out.setdefault(m.group(1), (fname, strip_comments(b[m.start(): m.end() + (nxt.start() if nxt else len(b))])))
+    return out
+
+
+VIEW_FUNCS = view_extension_funcs()
+
+
+def check(name, body, fname, caller, caller_name, path):
+    """One type's (or one View modifier's) body: no direct look token; a look-following stored-property default must be
+    overridden with a fixed value at every construction in `caller`."""
     required = {}
     for line in body.splitlines():
         m = re.match(r"\s*(?:(?:private|fileprivate|public|internal|@[A-Za-z]+) )*var ([A-Za-z0-9_]+): ([A-Za-z0-9_.]+) = (.+)$", line)
@@ -162,30 +175,73 @@ for name in mounted:
             required[m.group(1)] = m.group(2)
             continue
         for hit in look_reads(line):
-            bad.append(f"{name} ({fname}) is mounted by the pet and reads {hit} directly: {line.strip()[:120]}")
+            bad.append(f"{path} ({fname}) draws on the pet and reads {hit} directly: {line.strip()[:120]}")
     for param, ptype in required.items():
-        for args in calls(pet_code, name):
+        for args in calls(caller, name):
             m = re.search(r"(?:^|[,(\s])%s:\s*([^,\n]+)" % re.escape(param), args)
             if not m:
-                bad.append(f"the pet constructs {name} without `{param}:`, so it draws its look-following default")
+                bad.append(f"{caller_name} constructs {name} without `{param}:`, so it draws its look-following default")
                 continue
             value = m.group(1).strip().rstrip(")")
             if look_reads(value) or re.search(r"(^|\W)\.look\b", value):
-                bad.append(f"the pet passes {name} `{param}: {value}`, which follows the look")
+                bad.append(f"{caller_name} passes {name} `{param}: {value}`, which follows the look")
             elif value.startswith("."):  # a static value of the parameter's type, e.g. DictationTint.pet
                 _, tbody = type_body(ptype)
                 d = static_defs(tbody or "").get(value[1:], "")
                 if not d:
-                    bad.append(f"{ptype}{value} (passed by the pet to {name}) has no definition")
+                    bad.append(f"{ptype}{value} (passed by {caller_name} to {name}) has no definition")
                 elif look_reads(d):
-                    bad.append(f"{ptype}{value} (passed by the pet to {name}) reads {look_reads(d)}")
+                    bad.append(f"{ptype}{value} (passed by {caller_name} to {name}) reads {look_reads(d)}")
+
+
+# Lead 2026-11-18 12:4x, ruling (b) for 0.5.403: these four are SHARED with views that follow the look (the whole app, the
+# Meetings pane, the Dictation and Dictionary panes), so on the pet they still follow the look, as the 0.5.403 CHANGELOG
+# says. They are named here so nothing NEW can leak silently; a pet-mode colour for them is on the 0.5.404 list. Each must
+# still be reached by the walk (a rename cannot drop it from view) and must still read a look token (when 0.5.404 fixes
+# one, this list shrinks with it).
+KNOWN_SHARED = {"COSTextButtonStyle", "MacRecordingNoticeCard", "DictationSuggestionRow", "DictionaryLearnedRow"}
+known_seen = {}
+# Two levels (0.5.403, lead 12:2x run): the views SessionPet.swift constructs, then the types and View modifiers THEY use
+# (the dictation card's outline came from `.dictationSurface(size)` and its buttons from DictationButtonStyle).
+mounted = sorted(set(re.findall(r"\b([A-Z][A-Za-z0-9]+)\(", pet_code)))
+walked, walked2 = [], set()
+for name in mounted:
+    fname, body = type_body(name)
+    if body is None:
+        continue
+    walked.append(name)
+    check(name, body, fname, pet_code, "the pet", name)
+    for sub in sorted(set(re.findall(r"\b([A-Z][A-Za-z0-9]+)\(", body)) - {name}):
+        sfname, sbody = type_body(sub)
+        if sbody is None:
+            continue
+        walked2.add(sub)
+        if sub in KNOWN_SHARED:
+            known_seen.setdefault(sub, set()).add(name)
+            continue
+        check(sub, sbody, sfname, body, name, f"{sub} (used by {name})")
+    for fn in sorted(set(re.findall(r"\.([a-z][A-Za-z0-9]+)\(", body)) & set(VIEW_FUNCS)):
+        ffname, fbody = VIEW_FUNCS[fn]
+        walked2.add("." + fn)
+        check(fn, fbody, ffname, body, name, f".{fn} (used by {name})")
 if not {"SessionPetSprite", "DictationListeningPill", "DictationCardView", "DictationFixEditor", "COSSpinner"} <= set(walked):
     bad.append(f"the mounted-view walk missed a known pet mount; walked {walked}")
+for known in sorted(KNOWN_SHARED):
+    if known not in known_seen:
+        bad.append(f"{known} is listed as a known shared look-following component but no pet-mounted view uses it any more; drop it from KNOWN_SHARED")
+    else:
+        _, kbody = type_body(known)
+        if not look_reads(kbody or ""):
+            bad.append(f"{known} no longer reads a look token; drop it from KNOWN_SHARED and let the walk hold it")
+if not {"DictationButtonStyle", ".dictationSurface"} <= walked2:
+    bad.append(f"the second-level walk missed the dictation surface or button style; walked {sorted(walked2)}")
 
 if bad:
     for line in bad:
         print("FAIL: pet fixed colours: " + line, file=sys.stderr)
     sys.exit(1)
+_known_text = ", ".join(k + " (in " + "/".join(sorted(v)) + ")" for k, v in sorted(known_seen.items()))
 print(f"PASS: pet fixed colours: SessionPet.swift reads only fixed tokens ({', '.join(sorted(used))}); "
       "the restored line, card, raised and accent are 0.5.401's values; no look token, no default spinner; "
-      f"{len(walked)} mounted views walked ({', '.join(walked)}), none resolves a look token on the pet")
+      f"{len(walked)} mounted views walked ({', '.join(walked)}) and {len(walked2)} types and modifiers they use; none resolves a look token on the pet except the known shared "
+      + _known_text)
