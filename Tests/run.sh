@@ -3177,6 +3177,7 @@ done
 /usr/bin/python3 "$ROOT/Tests/pet-animation-source-contract.py" "$ROOT"
 # 0.5.403 (Miles 2026-11-18): the session pet keeps 0.5.401's colours in every look; no look token reaches SessionPet.swift.
 /usr/bin/python3 "$ROOT/Tests/pet-fixed-colours-pins.py" "$ROOT"
+zsh "$ROOT/Tests/run-pet-look-pixels.sh"
 # 0.5.328: every Version 15 (V15) Miles Windu file, 1x and retina, by sha256, size and bytes; four Session 1 casts and
 # three on Sessions 2 to 4; retina segments; the retained V14 strips and the upgrade and display-scale wiring
 # (replaces the 0.5.325 windu-v14-pack-pins.py).
