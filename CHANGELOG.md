@@ -1,10 +1,14 @@
 ## 0.5.403 (build 457): the session pet keeps 0.5.401's colours in both looks
 
+Matched with server 7.0.57 (installed first). Roll back as a pair.
+
 - The session pet looks as it did in 0.5.401 in Amber and in Espresso, light and dark. In 0.5.402 under Amber, the 1 pt line around the pet's status bar (its ledger) became a solid cream ring, and the pet's built-in figure, drawn when no character art is loaded, turned Amber's orange instead of its gold.
 - Restored with them: the pet's line, card, inset and accent colours wherever the pet draws them (its lists, pills and message box), and the spinner in its send button, which took the look's accent through the shared progress style.
 - The dictation listening pill, the dictation card and the fix editor keep the same colours, on the pet and on the Dock pill. The Dictation pane still follows the look.
 - Correction to 0.5.402's notes: "Unchanged in both looks: the session pet's colours" was true only of the pet's gold. Its other colours, its built-in figure and the dictation views on it followed the look.
 - Testing note: pixel checks draw the pet at rest (status bar, caption and figure), the listening pill and the dictation card in Amber and in Espresso, light and dark, and require the same pixels. The pet's lists, pills and message box and the dictation fix editor are held by a source check, not by pixels: every colour the pet and the views it mounts read must be a fixed one.
+- Pin server 7.0.56 from its frozen tarball (sha256 77995c3a): web-control manifest 3e3279eb, changed from 7.0.55, and web-signer manifest 94faec4d, the same as 7.0.55.
+- Pin server 7.0.57 from its frozen tarball (sha256 d9d95993): web-control manifest aeda021a, changed from 7.0.56, and web-signer manifest 94faec4d, the same as 7.0.56. Every older row unchanged; 12 rows.
 
 ## 0.5.402 (build 456): Amber look by default; faster typing in a long COS chat; Usage stays current; the rail mark moves while work runs; live meeting links open in the app
 
