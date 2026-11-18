@@ -3175,6 +3175,8 @@ done
 /usr/bin/python3 "$ROOT/Tests/pet-layout-source-contract.py" "$ROOT"
 /usr/bin/python3 "$ROOT/Tests/pet-settings-source-contract.py" "$ROOT"
 /usr/bin/python3 "$ROOT/Tests/pet-animation-source-contract.py" "$ROOT"
+# 0.5.403 (Miles 2026-11-18): the session pet keeps 0.5.401's colours in every look; no look token reaches SessionPet.swift.
+/usr/bin/python3 "$ROOT/Tests/pet-fixed-colours-pins.py" "$ROOT"
 # 0.5.328: every Version 15 (V15) Miles Windu file, 1x and retina, by sha256, size and bytes; four Session 1 casts and
 # three on Sessions 2 to 4; retina segments; the retained V14 strips and the upgrade and display-scale wiring
 # (replaces the 0.5.325 windu-v14-pack-pins.py).
@@ -5294,12 +5296,12 @@ need("if let sent = model.petSentText" in card_src and ".transition(" in card_sr
 need(".focused($composerFocused)" in card_src and ".onSubmit { model.sendPetMessage() }" in card_src
      and ".onExitCommand { model.escapePetComposer() }" in card_src,
      "the field lost focus, Return-to-send or Escape")
-need(".stroke(accepted ? COSPalette.espressoGold : COSPalette.line" in card_src,  # 0.5.402: the pet keeps the espresso gold in both looks
+need(".stroke(accepted ? COSPalette.espressoGold : COSPalette.espressoLine" in card_src,  # 0.5.402/0.5.403: the pet keeps 0.5.401's gold and line in every look
      "the card no longer goes gold on acceptance")
 need("composerCard(target)" in body_code and "petComposeTarget" in body_code,
      "the card is not mounted in the pet's column")
 btn_src = code[code.index("private func sendButton"):code.index("private struct TickerLine")]
-for _needle, _what in (("ProgressView()", "the in-flight ring"),
+for _needle, _what in (("COSSpinner(size: COSProgressStyle.spinnerSize(.small), ink: COSPalette.espressoAccent, track: COSPalette.espressoLine)", "the in-flight ring"),
                        ('Image(systemName: "checkmark")', "the accepted check"),
                        ('Image(systemName: "paperplane.fill")', "the resting paperplane")):
     need(_needle in btn_src, f"the send button lost {_what}")

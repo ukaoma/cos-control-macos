@@ -221,6 +221,22 @@ enum COSPalette {
                                                      espresso: (NSColor(red: 0.12, green: 0.09, blue: 0.07, alpha: 1), NSColor(red: 0.12, green: 0.09, blue: 0.07, alpha: 1))))
     /// 0.5.402: the fixed gotcos.com gold in every look, for what stays as it is (the session pet's own chrome).
     static let espressoGold = Color(red: 0.79, green: 0.66, blue: 0.43)
+    /// 0.5.403 (Miles 2026-11-18, the ring round the pet's ledger): the session pet keeps 0.5.401's colours in every look
+    /// (CHANGELOG 0.5.402, "Unchanged in both looks: the session pet's colours"). 0.5.402 fixed only its gold; its line, card,
+    /// raised and accent still resolved through the look, so under Amber the ledger capsule drew an opaque cream ring. These
+    /// are 0.5.401's COSInk values, adaptive by appearance only, never by look.
+    static let espressoLine = Color(nsColor: adaptiveNSColor(
+        light: NSColor(red: 0.45, green: 0.34, blue: 0.16, alpha: 0.20),
+        dark: NSColor(red: 0.79, green: 0.66, blue: 0.43, alpha: 0.16)))
+    static let espressoCard = Color(nsColor: adaptiveNSColor(
+        light: NSColor(red: 1.00, green: 1.00, blue: 1.00, alpha: 1),
+        dark: NSColor(red: 0.15, green: 0.115, blue: 0.085, alpha: 1)))
+    static let espressoRaised = Color(nsColor: adaptiveNSColor(
+        light: NSColor(red: 0.933, green: 0.910, blue: 0.867, alpha: 1),
+        dark: NSColor(red: 0.188, green: 0.153, blue: 0.122, alpha: 1)))
+    static let espressoAccent = Color(nsColor: adaptiveNSColor(
+        light: NSColor(red: 0.537, green: 0.400, blue: 0.176, alpha: 1),
+        dark: NSColor(red: 0.788, green: 0.659, blue: 0.431, alpha: 1)))
     static let amber = Color(red: 0.79, green: 0.50, blue: 0.27)
     static let green = Color(red: 0.20, green: 0.58, blue: 0.34)
     static let accent = Color(nsColor: COSInk.accentNS)          // adaptive: text-weight gold

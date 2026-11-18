@@ -581,7 +581,7 @@ private struct SessionPetRoot: View {
                     .padding(.horizontal, size.length(10))
                     .padding(.vertical, size.length(5))
                     .background(.regularMaterial, in: Capsule())
-                    .overlay(Capsule().stroke(COSPalette.line, lineWidth: 1))
+                    .overlay(Capsule().stroke(COSPalette.espressoLine, lineWidth: 1))
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -729,10 +729,10 @@ private struct SessionPetRoot: View {
             // The pills sit on a solid capsule; give the bar the same opaque
             // floor underneath the track so a palette colour means one colour
             // wherever it appears.
-            .background(Capsule().fill(COSPalette.line.opacity(0.35)))
-            .background(Capsule().fill(COSPalette.card))
+            .background(Capsule().fill(COSPalette.espressoLine.opacity(0.35)))
+            .background(Capsule().fill(COSPalette.espressoCard))
             .clipShape(Capsule())
-            .overlay(Capsule().stroke(COSPalette.line, lineWidth: 1))
+            .overlay(Capsule().stroke(COSPalette.espressoLine, lineWidth: 1))
             Text(ledger.caption)
                 .font(COSType.mono(size.typeSize(8), weight: .bold))
                 .kerning(0.8)
@@ -751,7 +751,7 @@ private struct SessionPetRoot: View {
         .padding(.top, size.length(4))
         .padding(.bottom, size.length(6))
         .background(.thinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(COSPalette.line, lineWidth: 1))
+        .overlay(Capsule().stroke(COSPalette.espressoLine, lineWidth: 1))
     }
 
     private func pillsRow(_ ledger: PetLedger) -> some View {
@@ -836,8 +836,8 @@ private struct SessionPetRoot: View {
             .foregroundStyle(open ? COSPalette.cream : COSPalette.plateInk)
             .padding(.horizontal, size.length(8))
             .padding(.vertical, size.length(5))
-            .background(Capsule().fill(open ? COSPalette.ink : COSPalette.card))
-            .overlay(Capsule().stroke(open ? Color.clear : COSPalette.line, lineWidth: 1))
+            .background(Capsule().fill(open ? COSPalette.ink : COSPalette.espressoCard))
+            .overlay(Capsule().stroke(open ? Color.clear : COSPalette.espressoLine, lineWidth: 1))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -948,7 +948,7 @@ private struct SessionPetRoot: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: size.length(12), style: .continuous)
-                .stroke(COSPalette.line, lineWidth: 1)
+                .stroke(COSPalette.espressoLine, lineWidth: 1)
         )
     }
 
@@ -1390,7 +1390,7 @@ private struct SessionPetRoot: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: size.length(12), style: .continuous)
-                .stroke(COSPalette.line, lineWidth: 1)
+                .stroke(COSPalette.espressoLine, lineWidth: 1)
         )
     }
 
@@ -1408,7 +1408,7 @@ private struct SessionPetRoot: View {
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: size.length(12), style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: size.length(12), style: .continuous)
-                    .stroke(COSPalette.line, lineWidth: 1)
+                    .stroke(COSPalette.espressoLine, lineWidth: 1)
             )
     }
 
@@ -1554,7 +1554,7 @@ private struct SessionPetRoot: View {
                         .padding(.horizontal, size.length(9))
                         .padding(.vertical, size.length(5))
                         .background(
-                            (accepted ? COSPalette.espressoGold.opacity(0.18) : COSPalette.raised),
+                            (accepted ? COSPalette.espressoGold.opacity(0.18) : COSPalette.espressoRaised),
                             in: RoundedRectangle(cornerRadius: size.length(9), style: .continuous)
                         )
                 }
@@ -1573,11 +1573,11 @@ private struct SessionPetRoot: View {
                     .disabled(phase.isSending || phase.isBlocked)
                     .padding(.horizontal, size.length(10))
                     .padding(.vertical, size.length(6))
-                    .background(COSPalette.card, in: RoundedRectangle(cornerRadius: size.length(10), style: .continuous))
+                    .background(COSPalette.espressoCard, in: RoundedRectangle(cornerRadius: size.length(10), style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: size.length(10), style: .continuous)
                             .stroke(model.petEditingTurn != nil ? COSPalette.amber
-                                    : composerFocused ? COSPalette.espressoGold.opacity(0.7) : COSPalette.line, lineWidth: 1)
+                                    : composerFocused ? COSPalette.espressoGold.opacity(0.7) : COSPalette.espressoLine, lineWidth: 1)
                     )
                     .help(model.petEditingTurn == nil
                           ? "Return sends. Option-Return starts a new line. Escape closes."
@@ -1610,7 +1610,7 @@ private struct SessionPetRoot: View {
                 Button("Open the session view") { presenter.openInControl(target) }
                     .buttonStyle(.plain)
                     .font(COSType.body(size.typeSize(9), weight: .semibold))
-                    .foregroundStyle(COSPalette.accent)
+                    .foregroundStyle(COSPalette.espressoAccent)
             }
         }
         .padding(.horizontal, size.length(10))
@@ -1621,7 +1621,7 @@ private struct SessionPetRoot: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: size.length(12), style: .continuous)
-                .stroke(accepted ? COSPalette.espressoGold : COSPalette.line, lineWidth: accepted ? 1.5 : 1)
+                .stroke(accepted ? COSPalette.espressoGold : COSPalette.espressoLine, lineWidth: accepted ? 1.5 : 1)
         )
         .animation(reduceMotion ? nil : .easeOut(duration: 0.28), value: model.petSentText)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: accepted)
@@ -1675,7 +1675,7 @@ private struct SessionPetRoot: View {
                         HStack(alignment: .firstTextBaseline, spacing: size.length(6)) {
                             Text(editing ? "Editing" : turn.stateLine)
                                 .font(COSType.mono(size.typeSize(8), weight: .bold))
-                                .foregroundStyle(editing ? COSPalette.amber : turn.isDelivering ? COSPalette.green : COSPalette.accent)
+                                .foregroundStyle(editing ? COSPalette.amber : turn.isDelivering ? COSPalette.green : COSPalette.espressoAccent)
                                 .frame(width: size.length(58), alignment: .leading)
                             // The text is the disclosure: one line folded, the whole
                             // message open. A Button, so it reads as one and VoiceOver
@@ -1718,7 +1718,7 @@ private struct SessionPetRoot: View {
                                     Button("Edit") { model.beginEditingPetTurn(turn) }
                                         .buttonStyle(.plain)
                                         .font(COSType.body(size.typeSize(9), weight: .semibold))
-                                        .foregroundStyle(COSPalette.accent)
+                                        .foregroundStyle(COSPalette.espressoAccent)
                                         .help("Put this message in the field. Return replaces it in the queue.")
                                 }
                             }
@@ -1730,7 +1730,7 @@ private struct SessionPetRoot: View {
                     Button("\(waiting - rows.filter(\.isWaiting).count) more in the session view") { presenter.openInControl(target) }
                         .buttonStyle(.plain)
                         .font(COSType.body(size.typeSize(9), weight: .semibold))
-                        .foregroundStyle(COSPalette.accent)
+                        .foregroundStyle(COSPalette.espressoAccent)
                 }
             }
             .padding(.top, size.length(2))
@@ -1761,9 +1761,11 @@ private struct SessionPetRoot: View {
 
     private var sendRing: some View {
         ZStack {
-            Circle().fill(COSPalette.card)
-            Circle().stroke(COSPalette.line, lineWidth: 1)
-            ProgressView().controlSize(.small).progressViewStyle(COSProgressStyle()).scaleEffect(0.65)
+            Circle().fill(COSPalette.espressoCard)
+            Circle().stroke(COSPalette.espressoLine, lineWidth: 1)
+            COSSpinner(size: COSProgressStyle.spinnerSize(.small), ink: COSPalette.espressoAccent, track: COSPalette.espressoLine)
+                .accessibilityElement().accessibilityLabel("In progress").accessibilityAddTraits(.updatesFrequently)
+                .scaleEffect(0.65)  // 0.5.403: COSProgressStyle's default spinner follows the look; the pet's keeps 0.5.401's
         }
         .transition(.opacity)
     }
@@ -1781,8 +1783,8 @@ private struct SessionPetRoot: View {
     private func sendPlane(blocked: Bool) -> some View {
         let draft = model.petComposeDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let ready = !draft.isEmpty && !blocked
-        let fill: Color = ready ? COSPalette.espressoGold : COSPalette.card
-        let edge: Color = ready ? Color.clear : COSPalette.line
+        let fill: Color = ready ? COSPalette.espressoGold : COSPalette.espressoCard
+        let edge: Color = ready ? Color.clear : COSPalette.espressoLine
         let ink: Color = ready ? COSPalette.ink : Color.secondary
         return Button { model.sendPetMessage() } label: {
             ZStack {
@@ -2050,7 +2052,7 @@ extension SessionPetRoot {
         .padding(.trailing, size.length(2))
         .padding(.vertical, size.length(4))
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: size.length(12), style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: size.length(12), style: .continuous).stroke(COSPalette.line, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: size.length(12), style: .continuous).stroke(COSPalette.espressoLine, lineWidth: 1))
     }
 
     private var dictationRows: some View {
