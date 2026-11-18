@@ -144,11 +144,16 @@ struct PetLookPixels {
             // 4. 0.5.403 (lead 09:5x, option A): the dictation views the pet mounts (and the Dock pill mounts) keep 0.5.401's
             //    colours: the listening pill as the pet builds it (floating: false) and the dictation card match across looks.
             let petSize = PetSize(preset: .medium, customPixels: PetSize.mediumPixels)
+            // No clock in the frame (12:2x run: the listening timer read 0:00 then 0:01 and the ring moved between the looks):
+            // a countdown paused at a fixed point, and the transcribing pill, which draws the same chrome and no time.
+            let fixedStart = Date(timeIntervalSince1970: 1_800_000_000)
+            var countdown = DictationCountdown(start: fixedStart)
+            countdown.pause(at: fixedStart.addingTimeInterval(5))
             let failure = DictationCard(kind: .failed("No speech engine is set up on this Mac.", action: .openTranscriptionSettings),
-                                        recordID: nil, text: "", countdown: DictationCountdown(start: Date()))
+                                        recordID: nil, text: "", countdown: countdown)
             let meter = DictationMeterFeed()
             let dictationViews = VStack(spacing: 12) {
-                DictationListeningPill(pill: .listening(since: Date()), meter: meter, floating: false, size: petSize, reduceMotion: true)
+                DictationListeningPill(pill: .transcribing, meter: meter, floating: false, size: petSize, reduceMotion: true)
                 DictationCardView(store: model.dictation, card: failure, size: petSize, reduceMotion: true)
             }.padding(12).background(Color.white)
             let dsize = NSSize(width: 360, height: 220)

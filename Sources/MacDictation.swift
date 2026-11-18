@@ -4772,6 +4772,7 @@ struct DictationWorkingBars: View {
 }
 
 /// The card's two buttons: Copy on the ink fill (the mock's primary), everything else on the card with a hairline.
+/// 0.5.403: used only on the pet's and the Dock pill's dictation and meeting cards, so it keeps 0.5.401's colours in every look.
 struct DictationButtonStyle: ButtonStyle {
     var primary = false
     let size: PetSize
@@ -4782,22 +4783,23 @@ struct DictationButtonStyle: ButtonStyle {
             .padding(.horizontal, size.length(10))
             .padding(.vertical, size.length(5))
             .background(RoundedRectangle(cornerRadius: size.length(7), style: .continuous)
-                .fill(primary ? COSPalette.ink : COSPalette.card))
+                .fill(primary ? COSPalette.ink : COSPalette.espressoCard))
             .overlay(RoundedRectangle(cornerRadius: size.length(7), style: .continuous)
-                .stroke(primary ? Color.clear : COSPalette.line, lineWidth: 1))
+                .stroke(primary ? Color.clear : COSPalette.espressoLine, lineWidth: 1))
             .opacity(configuration.isPressed ? 0.75 : 1)
             .contentShape(RoundedRectangle(cornerRadius: size.length(7)))
     }
 }
 
 extension View {
-    /// The pet's card surface: card fill, hairline, 12 pt corners, a soft lift.
+    /// The pet's card surface: card fill, hairline, 12 pt corners, a soft lift. 0.5.403: the pet's fixed 0.5.401 card and line in
+    /// every look (it draws only on the pet and the Dock pill).
     func dictationSurface(_ size: PetSize) -> some View {
         self
             .padding(.horizontal, size.length(12))
             .padding(.vertical, size.length(10))
-            .background(COSPalette.card, in: RoundedRectangle(cornerRadius: size.length(12), style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: size.length(12), style: .continuous).stroke(COSPalette.line, lineWidth: 1))
+            .background(COSPalette.espressoCard, in: RoundedRectangle(cornerRadius: size.length(12), style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: size.length(12), style: .continuous).stroke(COSPalette.espressoLine, lineWidth: 1))
             .shadow(color: .black.opacity(0.14), radius: 14, y: 8)
     }
 }
