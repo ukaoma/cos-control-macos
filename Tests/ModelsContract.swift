@@ -1293,7 +1293,75 @@ struct ModelsContract {
         precondition(map[.waiting]?.frames == 8)
         PetSpriteStore.setFrames(.waiting, frames: 5, in: support)
         precondition(PetSpriteStore.loadStateMap(in: support)[.waiting]?.frames == 5)
+        try! checkPackActivation(home: tmp, source: tmp, strip: searchAlpha)
         print("COS Control: pet sprite poses passed")
+    }
+
+    private static func checkPackActivation(home: URL, source: URL, strip: URL) throws {
+        let fm = FileManager.default
+        let root = PetSpriteStore.applicationSupportDirectory(home: home)
+        let cache = SessionListCache.fileURL(support: root)
+        let nested = root.appendingPathComponent("Meetings/notes.md")
+        try fm.createDirectory(at: nested.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let original = Data("previous contents".utf8)
+        for file in [cache, nested, root.appendingPathComponent(PetSpriteStore.cinematicFileName)] {
+            try original.write(to: file)
+        }
+        precondition(PetSpriteStore.supportDirectory(home: home) == root)
+        let legacyPose = root.appendingPathComponent(PetSpriteStore.poseFileName(.waiting))
+        try fm.copyItem(at: strip, to: legacyPose)
+        precondition(PetSpriteStore.loadStateMap(in: root)[.waiting] != nil)
+        let manifest = source.appendingPathComponent("manifest.json")
+        func declare(_ files: [String: String]) throws {
+            let poses = files.mapValues { ["file": $0, "frames": 8] as [String: Any] }
+            try JSONSerialization.data(withJSONObject: ["poses": poses]).write(to: manifest)
+        }
+        try declare(["idle": strip.lastPathComponent, "working": strip.lastPathComponent])
+        try PetSpriteStore.installPack(from: source, in: root)
+        let active = PetSpriteStore.supportDirectory(home: home)
+        precondition(active != root)
+        let map = PetSpriteStore.loadStateMap(in: active)
+        precondition(map[.idle]?.frames == 8 && map[.working]?.frames == 8)
+        precondition(!fm.fileExists(atPath: active.appendingPathComponent(PetSpriteStore.cinematicFileName).path))
+        let oldMap = try Data(contentsOf: active.appendingPathComponent(PetSpriteStore.stateFileName))
+        for broken in ["missing.png", "broken.png"] {
+            try declare(["idle": strip.lastPathComponent, "working": broken])
+            if broken == "broken.png" { try original.write(to: source.appendingPathComponent(broken)) }
+            do {
+                try PetSpriteStore.installPack(from: source, in: root)
+                preconditionFailure("incomplete pack was accepted")
+            } catch {}
+            precondition(try! Data(contentsOf: active.appendingPathComponent(PetSpriteStore.stateFileName)) == oldMap)
+        }
+        try declare(["idle": strip.lastPathComponent])
+        try PetSpriteStore.installPack(from: manifest, in: root)
+        precondition(Set(PetSpriteStore.loadStateMap(in: active).keys) == [.idle])
+        PetSpriteStore.removeAll(from: active)
+        precondition(PetSpriteStore.loadStateMap(in: active).isEmpty)
+        precondition(PetSpriteStore.supportDirectory(home: home) == active)
+        precondition(fm.fileExists(atPath: legacyPose.path))
+        // A pre-existing unowned folder at the reserved name must survive as well.
+        try fm.moveItem(at: active, to: home.appendingPathComponent("previous-pack"))
+        try fm.createDirectory(at: active, withIntermediateDirectories: false)
+        let other = active.appendingPathComponent("notes.txt")
+        try original.write(to: other)
+        do {
+            try PetSpriteStore.installPack(from: source, in: root)
+            preconditionFailure("an unowned folder was replaced")
+        } catch {}
+        for file in [cache, nested, other, root.appendingPathComponent(PetSpriteStore.cinematicFileName)] {
+            precondition(try! Data(contentsOf: file) == original)
+        }
+        // Exercise reset on the fallback legacy layout with an outdated state map.
+        precondition(PetSpriteStore.supportDirectory(home: home) == root)
+        let unrelated = root.appendingPathComponent("meeting-cover.png")
+        try original.write(to: unrelated)
+        let state = ["poses": ["idle": ["file": unrelated.lastPathComponent], "working": ["file": "Meetings/notes.md"]]]
+        try JSONSerialization.data(withJSONObject: state).write(to: root.appendingPathComponent(PetSpriteStore.stateFileName))
+        PetSpriteStore.removeAll(from: root)
+        for file in [cache, nested, other, unrelated] { precondition(try! Data(contentsOf: file) == original) }
+        precondition(!fm.fileExists(atPath: legacyPose.path))
+        precondition(try! fm.contentsOfDirectory(atPath: root.path).allSatisfy { !$0.hasPrefix(".sprite-pack-") })
     }
 
     private static func rgbImage(

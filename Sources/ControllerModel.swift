@@ -5867,39 +5867,7 @@ final class ControllerModel: ObservableObject {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         do {
-            let items = try PetSpritePack.load(from: url)
-            let directory = PetSpriteStore.supportDirectory()
-            // Build the pack in a scratch folder and swap it in whole. Installing
-            // straight into the support directory left every pose the incoming
-            // pack does not declare owned by the outgoing one, so a legacy pack
-            // chosen after an advanced pack kept rendering the advanced art.
-            let staging = FileManager.default.temporaryDirectory
-                .appendingPathComponent("cos-pet-pack-\(UUID().uuidString)")
-            try FileManager.default.createDirectory(
-                at: staging,
-                withIntermediateDirectories: true
-            )
-            defer { try? FileManager.default.removeItem(at: staging) }
-            for item in items {
-                if item.isGrid {
-                    try PetSpriteStore.installGrid(
-                        from: item.url,
-                        columns: item.columns,
-                        rows: item.rows,
-                        cells: item.cells,
-                        into: staging
-                    )
-                } else if let pose = item.pose {
-                    _ = try PetSpriteStore.installPose(
-                        pose,
-                        from: item.url,
-                        frames: item.frames,
-                        into: staging,
-                        retireCinematic: false
-                    )
-                }
-            }
-            try PetSpriteStore.replaceContents(of: directory, with: staging)
+            try PetSpriteStore.installPack(from: url)
             loadPetSprite()
         } catch {
             self.error = error.localizedDescription

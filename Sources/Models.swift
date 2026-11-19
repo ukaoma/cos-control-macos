@@ -3541,7 +3541,7 @@ struct SessionListCache: Sendable {
     var isStale: Bool { isStale(now: Date()) }
     func isStale(now: Date) -> Bool { now.timeIntervalSince(savedAt) > Self.staleAfter }
 
-    static func fileURL(support: URL = PetSpriteStore.supportDirectory()) -> URL {
+    static func fileURL(support: URL = PetSpriteStore.applicationSupportDirectory()) -> URL {
         support.appendingPathComponent(fileName)
     }
 
@@ -10436,9 +10436,12 @@ enum PetSpritePack {
 
     enum LoadError: LocalizedError {
         case empty
+        case invalidManifest
 
         var errorDescription: String? {
             switch self {
+            case .invalidManifest:
+                return "Check manifest.json. Each state needs an image file from the selected pack."
             case .empty:
                 return "That folder has no sprite strips or state boards."
             }
@@ -10447,7 +10450,7 @@ enum PetSpritePack {
 
     static func load(from root: URL, fileManager: FileManager = .default) throws -> [Item] {
         let directory = resolvedDirectory(root)
-        if let manifest = loadManifest(in: directory, fileManager: fileManager), !manifest.isEmpty {
+        if let manifest = try loadManifest(in: directory, fileManager: fileManager), !manifest.isEmpty {
             return manifest
         }
         let scanned = scanFiles(in: directory, fileManager: fileManager)
@@ -10513,18 +10516,26 @@ enum PetSpritePack {
         return nil
     }
 
-    private static func loadManifest(in directory: URL, fileManager: FileManager) -> [Item]? {
+    private static func loadManifest(in directory: URL, fileManager: FileManager) throws -> [Item]? {
         let url = directory.appendingPathComponent("manifest.json")
-        guard fileManager.fileExists(atPath: url.path),
-              let data = try? Data(contentsOf: url),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return nil }
+        guard fileManager.fileExists(atPath: url.path) else { return nil }
+        let data = try Data(contentsOf: url)
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw LoadError.invalidManifest
+        }
+        func asset(_ entry: [String: Any]) throws -> URL {
+            guard let name = entry["file"] as? String, !name.isEmpty else { throw LoadError.invalidManifest }
+            let folder = directory.resolvingSymlinksInPath().standardizedFileURL
+            let file = folder.appendingPathComponent(name).resolvingSymlinksInPath().standardizedFileURL
+            guard file.path.hasPrefix(folder.path + "/"), PetSpriteStore.isAllowedImage(file),
+                  try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                throw LoadError.invalidManifest
+            }
+            return file
+        }
         if let boards = json["boards"] as? [[String: Any]], !boards.isEmpty {
-            let items = boards.compactMap { board -> Item? in
-                let file = (board["file"] as? String) ?? ""
-                guard !file.isEmpty else { return nil }
-                let candidate = directory.appendingPathComponent(file)
-                guard fileManager.fileExists(atPath: candidate.path) else { return nil }
+            let items = try boards.compactMap { board -> Item? in
+                let candidate = try asset(board)
                 if let cellList = board["cells"] as? [[String: Any]] {
                     let cells: [(pose: PetSpritePose, index: Int)] = cellList.compactMap { cell in
                         guard let name = cell["pose"] as? String,
@@ -10554,11 +10565,9 @@ enum PetSpritePack {
         let poses = (json["poses"] as? [String: Any]) ?? json
         var items: [Item] = []
         for pose in PetSpritePose.allCases {
-            guard let entry = poses[pose.rawValue] as? [String: Any] else { continue }
-            let file = (entry["file"] as? String) ?? ""
-            guard !file.isEmpty else { continue }
-            let candidate = directory.appendingPathComponent(file)
-            guard fileManager.fileExists(atPath: candidate.path) else { continue }
+            guard let value = poses[pose.rawValue] else { continue }
+            guard let entry = value as? [String: Any] else { throw LoadError.invalidManifest }
+            let candidate = try asset(entry)
             let frames = PetSpriteStrip.clampFrames(petSpriteJSONInt(entry["frames"], fallback: pose.defaultFrameCount))
             items.append(Item(pose: pose, url: candidate, frames: frames))
         }
@@ -10745,7 +10754,25 @@ enum PetSpriteStore {
         case failed
     }
 
+    // Older versions stored art alongside the rest of Control's application data.
+    // Keep reading that layout until the first complete pack is activated.
+    private static let packFolder = "Session Pet Pack"
+    private static let packMarker = ".cos-sprite-pack-v1"
+
     static func supportDirectory(fileManager: FileManager = .default, home: URL? = nil) -> URL {
+        let root = applicationSupportDirectory(fileManager: fileManager, home: home)
+        let pack = root.appendingPathComponent(packFolder, isDirectory: true)
+        return isManagedPack(pack) ? pack : root
+    }
+
+    private static func isManagedPack(_ folder: URL) -> Bool {
+        let marker = folder.appendingPathComponent(packMarker)
+        return (try? folder.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType) == .directory
+            && (try? marker.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType) == .regular
+            && (try? Data(contentsOf: marker)) == Data(packMarker.utf8)
+    }
+
+    static func applicationSupportDirectory(fileManager: FileManager = .default, home: URL? = nil) -> URL {
         let root = home ?? fileManager.homeDirectoryForCurrentUser
         return root.appendingPathComponent("Library/Application Support/COS Control", isDirectory: true)
     }
@@ -11658,72 +11685,70 @@ enum PetSpriteStore {
 
     static func remove(from directory: URL, fileManager: FileManager = .default) {
         for ext in allowedExtensions {
-            let url = directory.appendingPathComponent("\(fileStem).\(ext)")
-            try? fileManager.removeItem(at: url)
+            unlink(directory.appendingPathComponent("\(fileStem).\(ext)").path)
         }
     }
 
     static func removeAll(from directory: URL, fileManager: FileManager = .default) {
         remove(from: directory, fileManager: fileManager)
+        // Legacy state maps lived beside non-pet data. Accept owned artwork only.
+        // unlink removes one file or link and never recursively removes a directory.
+        let managed = isManagedPack(directory)
+        let shipped = bundledCharacters.compactMap { bundledCharacterURL($0, fileManager: fileManager) }
+            + [bundledDefaultURL()].compactMap { $0 }
         let referenced = Set(loadStateMap(in: directory, fileManager: fileManager).values.map(\.file))
-        for file in referenced {
-            try? fileManager.removeItem(at: directory.appendingPathComponent(file))
+        for name in referenced {
+            let file = directory.appendingPathComponent(name)
+            guard name == file.lastPathComponent, isAllowedImage(file),
+                  managed || shipped.contains(where: { fileManager.fileExists(atPath: $0.appendingPathComponent(name).path) })
+            else { continue }
+            unlink(file.path)
         }
-        for pose in PetSpritePose.allCases {
-            try? fileManager.removeItem(at: directory.appendingPathComponent(poseFileName(pose)))
-        }
-        try? fileManager.removeItem(at: directory.appendingPathComponent(cinematicFileName))
-        try? fileManager.removeItem(at: directory.appendingPathComponent(cinematicMetaFileName))
-        try? fileManager.removeItem(at: directory.appendingPathComponent(stateFileName))
+        let known = PetSpritePose.allCases.map(poseFileName) + [cinematicFileName, cinematicMetaFileName, stateFileName]
+        for name in known { unlink(directory.appendingPathComponent(name).path) }
     }
 
-    /// Swap a fully-staged pack in as the WHOLE installed character. Clearing
-    /// first is the point: installing a pack in place left every pose the new
-    /// pack does not declare owned by the previous one, and because the plain
-    /// custom sprite is only the last-resort fallback in `frames(for:)`, a
-    /// legacy pack layered under an advanced one was structurally unreachable.
-    /// Staging then swapping means a pack that fails halfway leaves the
-    /// existing character untouched instead of half-erased.
-    static func replaceContents(
-        of directory: URL,
-        with staging: URL,
-        fileManager: FileManager = .default
-    ) throws {
-        let staged = try fileManager.contentsOfDirectory(
-            at: staging,
-            includingPropertiesForKeys: nil
-        )
-        guard !staged.isEmpty else { throw InstallError.empty }
-        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-
-        // Hold the outgoing character aside rather than deleting it. Clearing
-        // first and then throwing mid-copy -- disk full, sandbox denial -- left
-        // a half-erased directory whose state map could reference PNGs that
-        // never arrived, which is exactly what the staging design claims to
-        // prevent. Staging only ever protected the BUILD; this protects the swap.
-        let backup = staging.appendingPathComponent("__outgoing", isDirectory: true)
-        try fileManager.createDirectory(at: backup, withIntermediateDirectories: true)
-        var held: [(live: URL, saved: URL)] = []
-        for file in (try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [] {
-            let saved = backup.appendingPathComponent(file.lastPathComponent)
-            if (try? fileManager.moveItem(at: file, to: saved)) != nil {
-                held.append((file, saved))
+    /// Assemble on the destination volume. One rename activates all states, so readers
+    /// see the previous pack or the completed one, even if the app exits mid-install.
+    static func installPack(from source: URL, in root: URL = applicationSupportDirectory()) throws {
+        let items = try PetSpritePack.load(from: source)
+        let fm = FileManager.default
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let staging = root.appendingPathComponent(".sprite-pack-" + UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: staging) }
+        for item in items {
+            if item.isGrid {
+                try installGrid(
+                    from: item.url,
+                    columns: item.columns,
+                    rows: item.rows,
+                    cells: item.cells,
+                    into: staging
+                )
+            } else if let pose = item.pose {
+                _ = try installPose(
+                    pose,
+                    from: item.url,
+                    frames: item.frames,
+                    into: staging,
+                    retireCinematic: false
+                )
             }
         }
-        do {
-            for file in staged where file.lastPathComponent != "__outgoing" {
-                let dest = directory.appendingPathComponent(file.lastPathComponent)
-                try? fileManager.removeItem(at: dest)
-                try fileManager.copyItem(at: file, to: dest)
-            }
-        } catch {
-            NSLog("COSControl pack swap failed, restoring previous character: %@",
-                  error.localizedDescription)
-            for file in (try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [] {
-                try? fileManager.removeItem(at: file)
-            }
-            for row in held { try? fileManager.moveItem(at: row.saved, to: row.live) }
-            throw error
+        let installed = loadStateMap(in: staging)
+        for item in items {
+            let poses = item.pose.map { [$0] } ?? item.cells.map(\.pose)
+            guard poses.allSatisfy({ installed[$0] != nil }) else { throw InstallError.empty }
+        }
+        try Data(packMarker.utf8).write(to: staging.appendingPathComponent(packMarker))
+        let destination = root.appendingPathComponent(packFolder, isDirectory: true)
+        // EXCL also protects an unrelated file, folder or link with the same name.
+        // After SWAP, only our previous managed pack is at the staging path.
+        let flags = isManagedPack(destination) ? RENAME_SWAP : RENAME_EXCL
+        guard renamex_np(staging.path, destination.path, UInt32(flags)) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno),
+                          userInfo: [NSFilePathErrorKey: destination.path])
         }
     }
 

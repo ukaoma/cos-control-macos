@@ -3773,18 +3773,19 @@ need('$0.kind == .normal && $0.takesReturn' in confirm_src and '$0.kind == .dest
      "a click-only action must never become the confirm's Return default, and Return never runs a destructive one (Settings Release A)")
 load_fn = model.split("    func loadPetSprite() {", 1)[1].split("\n    }\n", 1)[0]
 need(not any(call in load_fn for call in ("removeAll(", "installBundledCharacter(", "installBundledDefault(", "installDefault(",
-                                          "useBundledCharacter(", "replaceContents(", "resetPetSprite(")),
+                                          "useBundledCharacter(", "installPack(", "resetPetSprite(")),
      "launch (loadPetSprite) must never clear the pet folder or copy shipped files over it")
 need(model.count("useBundledCharacter(") == 1 and views.count("model.useBundledCharacter(") == 1,
      "useBundledCharacter has exactly one caller: the click on the Use confirm")
-need(models_src.count('try fileManager.copyItem(at: file, to: dest)') == 2 and 'installBundledCharacter(id: character.id, into: directory)' in model
+need(models_src.count('try fileManager.copyItem(at: file, to: dest)') == 1 and 'installBundledCharacter(id: character.id, into: directory)' in model
      and model.count('installBundledCharacter(') == 1,
      "a new path copies shipped pet files into the support folder; it must be reviewed against the person's pack")
 need('DefaultPet' in (root / "scripts/build-release.sh").read_text(),
      "the release does not bundle the shipped character")
 need('Resources/BundledCharacters' in (root / "scripts/build-release.sh").read_text(),
      "future registered characters are not copied into the release")
-need('retireCinematic: false' in model,
+pack_install = models_src.split('static func installPack(', 1)[1].split('private static func saveStateMap', 1)[0]
+need('retireCinematic: false' in pack_install,
      "a pack install retires its own board's cinematic strip mid-install")
 need('schedulePetNoticeExpiry' in model,
      "a pet notice never expires, pinning the pet in the attention pose")
@@ -4321,34 +4322,8 @@ need(branches[1].index("PetSpriteStore.removeAll(from: directory)")
 #    support directory while the pack is being assembled.
 pack = model[model.index("func installPetSpritePack("):
              model.index("func setPetSpriteFrames(")]
-need(pack.count("into: staging") == 2,
-     "both the grid and the pose install must target the staging folder")
-need("into: directory" not in pack,
-     "a pack must never install straight into the live support directory")
-need("PetSpriteStore.replaceContents(of: directory, with: staging)" in pack,
-     "the staged pack is never swapped in")
-need(pack.index("try PetSpriteStore.replaceContents") > pack.rindex("into: staging"),
-     "the swap must come after every item is staged")
-
-# -- the swap clears. Dropping this line lets a stale cinematic.png outlive the
-#    pack that wrote it, and frames(for:) prefers the cinematic over a
-#    single-frame trio/swarm, so the OLD character keeps fighting.
-swap = models[models.index("static func replaceContents("):]
-swap = swap[:swap.index("\n    private static func saveStateMap")]
-# The swap must never leave the user with NEITHER character. Clearing first and
-# then throwing mid-copy (disk full, sandbox denial) left a half-erased folder
-# whose state map could reference PNGs that never arrived.
-need("removeAll(from: directory" not in swap,
-     "replaceContents must not delete the outgoing character outright; hold it aside so a "
-     "failed copy can be rolled back")
-need("moveItem(at: file, to: saved)" in swap and "held.append" in swap,
-     "the outgoing character is not held aside before the copy")
-need("catch {" in swap and "moveItem(at: row.saved, to: row.live)" in swap,
-     "a failed copy must restore the character that was held aside")
-need(swap.index("held.append") < swap.index("for file in staged"),
-     "the outgoing files must be held aside before the staged copy begins")
-need("guard !staged.isEmpty" in swap,
-     "an empty staging folder must not be allowed to erase the installed character")
+need("try PetSpriteStore.installPack(from: url)" in pack,
+     "the folder picker must use the transactional pack installer exercised by the sprite contract")
 
 # The single-sprite path must validate the SOURCE before it clears anything.
 need("try PetSpriteStore.assertInstallable(url)" in branches[1],
