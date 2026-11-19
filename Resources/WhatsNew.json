@@ -1,8 +1,14 @@
 {
-  "version": "0.5.406",
+  "version": "0.5.407",
   "whatsNew": {
-    "summary": "Installing a custom session pet pack preserves your session list, meeting files and other Control data. Includes phone enrollment with COS server 7.0.62. Plus everything in 0.5.405.",
+    "summary": "Enroll a phone or manage the Mac approval key with COS server 7.0.63. Plus everything in 0.5.406.",
     "sections": [
+      {
+        "title": "0.5.407",
+        "items": [
+          "Control recognizes server 7.0.63 when you enroll a phone or change the Mac approval key."
+        ]
+      },
       {
         "title": "0.5.406",
         "items": [

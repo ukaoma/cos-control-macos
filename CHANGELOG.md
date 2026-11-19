@@ -1,3 +1,7 @@
+## 0.5.407 (build 461)
+
+- Match COS server 7.0.63 for phone enrollment and Mac approval key management. The rollback pair is Control 0.5.406 with server 7.0.62.
+
 ## 0.5.406 (build 460)
 
 - Installing a session pet pack preserves the rest of Control’s application data. The previous pet stays active until the replacement is ready. Existing pet artwork continues to load after the update.
