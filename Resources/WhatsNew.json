@@ -1,12 +1,12 @@
 {
   "version": "0.5.405",
   "whatsNew": {
-    "summary": "Pairs with COS server 7.0.60 and 7.0.61 for phone enrollment and Mac approval key management. Plus everything in 0.5.404.",
+    "summary": "Pairs with COS server 7.0.60, 7.0.61, and 7.0.62 for phone enrollment and Mac approval key management. Plus everything in 0.5.404.",
     "sections": [
       {
         "title": "0.5.405",
         "items": [
-          "With server 7.0.60 or 7.0.61, you can enroll a new phone and manage the Mac's approval key while phone approvals are on."
+          "With server 7.0.60, 7.0.61, or 7.0.62, you can enroll a new phone and manage the Mac's approval key while phone approvals are on."
         ]
       },
       {

@@ -1,8 +1,8 @@
 ## 0.5.405 (build 459)
 
-Matches COS server 7.0.60 and 7.0.61 for phone enrollment and Mac approval key management. Control 0.5.404 with server 7.0.59 is the rollback pair.
+Matches COS server 7.0.60, 7.0.61, and 7.0.62 for phone enrollment and Mac approval key management. Control 0.5.404 with server 7.0.59 is the rollback pair.
 
-- Add exact Control Web and signer asset pins for the two server packages. Keep the 7.0.59 and earlier pins.
+- Add exact Control Web and signer asset pins for the three server packages. Keep the 7.0.59 and earlier pins.
 
 ## 0.5.404 (build 458)
 
