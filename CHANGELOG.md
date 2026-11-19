@@ -1,3 +1,10 @@
+## 0.5.404 (build 458)
+
+Matched with server 7.0.59. Rollback pair is Control 0.5.403 and server 7.0.58.
+
+- Add the signer asset pins for the frozen server 7.0.59 so Control can enroll phones and manage the Mac approval key while phone approvals are on.
+- Keep the existing pins for earlier server versions.
+
 ## 0.5.403 (build 457): the session pet keeps 0.5.401's colours in both looks
 
 Matched with server 7.0.58 (installed first). Roll back as a pair.

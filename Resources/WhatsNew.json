@@ -1,8 +1,14 @@
 {
-  "version": "0.5.403",
+  "version": "0.5.404",
   "whatsNew": {
-    "summary": "The session pet keeps its own colours in both looks again: no ring around its status bar, and its gold is back. Plus everything in 0.5.402: Amber is the default look, with Espresso one choice away in Settings.",
+    "summary": "Pairs with COS server 7.0.59 for phone enrollment and approval key management. Plus everything in 0.5.403, including the session pet's restored colours.",
     "sections": [
+      {
+        "title": "0.5.404",
+        "items": [
+          "With server 7.0.59, this update lets you enroll a new phone and manage the Mac's approval key while phone approvals are on."
+        ]
+      },
       {
         "title": "0.5.403",
         "items": [
