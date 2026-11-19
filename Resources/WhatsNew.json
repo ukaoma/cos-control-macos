@@ -1,7 +1,7 @@
 {
   "version": "0.5.406",
   "whatsNew": {
-    "summary": "Installing a custom session pet pack preserves your session list, meeting files and other Control data. Includes phone enrollment support for COS server 7.0.62.",
+    "summary": "Installing a custom session pet pack preserves your session list, meeting files and other Control data. Plus everything in 0.5.405.",
     "sections": [
       {
         "title": "0.5.406",
