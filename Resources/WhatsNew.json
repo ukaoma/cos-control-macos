@@ -1,8 +1,15 @@
 {
-  "version": "0.5.408",
+  "version": "0.5.409",
   "whatsNew": {
-    "summary": "Control supports phone enrollment and approval key changes with COS server 7.0.64. Plus everything in 0.5.407.",
+    "summary": "This build pairs with COS server 7.0.65 for the folded Duo Messages update. Plus everything in 0.5.408.",
     "sections": [
+      {
+        "title": "0.5.409",
+        "items": [
+          "Use phone enrollment and approval key management with server 7.0.65.",
+          "In Control Web on the folded Duo, tap the pencil above Back to reopen a collapsed reply box."
+        ]
+      },
       {
         "title": "0.5.408",
         "items": [

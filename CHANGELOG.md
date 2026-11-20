@@ -1,3 +1,7 @@
+## 0.5.409 (build 463)
+
+- Match server 7.0.65 for phone enrollment and Mac approval key changes. The previous private pair is Control 0.5.408 with server 7.0.64.
+
 ## 0.5.408 (build 462)
 
 - Match COS server 7.0.64 for phone enrollment and Mac approval key changes. The rollback pair is Control 0.5.407 with server 7.0.63.
