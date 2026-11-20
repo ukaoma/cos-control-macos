@@ -1,8 +1,14 @@
 {
-  "version": "0.5.407",
+  "version": "0.5.408",
   "whatsNew": {
-    "summary": "Enroll a phone or manage the Mac approval key with COS server 7.0.63. Plus everything in 0.5.406.",
+    "summary": "Control supports phone enrollment and approval key changes with COS server 7.0.64. Plus everything in 0.5.407.",
     "sections": [
+      {
+        "title": "0.5.408",
+        "items": [
+          "Use phone approvals with server 7.0.64 or the previous 7.0.63 release."
+        ]
+      },
       {
         "title": "0.5.407",
         "items": [
