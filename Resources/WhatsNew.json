@@ -1,8 +1,15 @@
 {
-  "version": "0.5.409",
+  "version": "0.5.410",
   "whatsNew": {
-    "summary": "This build pairs with COS server 7.0.65 for the folded Duo Messages update. Plus everything in 0.5.408.",
+    "summary": "Control supports phone enrollment and approval key changes with server 7.0.66.",
     "sections": [
+      {
+        "title": "0.5.410",
+        "items": [
+          "In the pinned COS conversation on your phone, tap the down arrow in the Messages header to jump to the newest reply.",
+          "Use phone enrollment and approval key management with server 7.0.66."
+        ]
+      },
       {
         "title": "0.5.409",
         "items": [

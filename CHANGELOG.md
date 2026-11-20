@@ -1,3 +1,7 @@
+## 0.5.410 (build 464)
+
+- Match server 7.0.66 for phone enrollment and Mac approval key changes. The previous private pair is Control 0.5.409 with server 7.0.65.
+
 ## 0.5.409 (build 463)
 
 - Match server 7.0.65 for phone enrollment and Mac approval key changes. The previous private pair is Control 0.5.408 with server 7.0.64.
