@@ -1,8 +1,15 @@
 {
-  "version": "0.5.411",
+  "version": "0.5.412",
   "whatsNew": {
-    "summary": "Compare provider plan usage and forecasts in Sessions with server 7.0.68. Control supports phone enrollment and approval key changes with this release. Plus everything in 0.5.410.",
+    "summary": "Queue a message with your phone passkey while a session is working. Plus everything in 0.5.411.",
     "sections": [
+      {
+        "title": "0.5.412",
+        "items": [
+          "In a working session, open the message actions and choose Queue with passkey. Confirm the words on your phone and return to the same session to see your message in line.",
+          "Control recognizes the phone approval pages shipped with server 7.0.69."
+        ]
+      },
       {
         "title": "0.5.411",
         "items": [

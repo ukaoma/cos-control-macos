@@ -1,3 +1,7 @@
+## 0.5.412 (build 466) — Queue with passkey
+
+Recognize the Control Web and signer assets shipped with server 7.0.69 for phone enrollment and approval key management. Working sessions can queue a message confirmed by the enrolled phone.
+
 ## 0.5.411 (build 465)
 
 Compare provider plan usage and forecasts in Sessions with server 7.0.68. Control supports phone enrollment and approval key changes with this release.
