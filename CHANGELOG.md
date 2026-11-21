@@ -1,6 +1,7 @@
 ## 0.5.410 (build 464)
 
 - Match server 7.0.66 for phone enrollment and Mac approval key changes. The previous private pair is Control 0.5.409 with server 7.0.65.
+- The setup guide rechecks permissions when you open it or return from System Settings, so the badge reflects newly granted access.
 
 ## 0.5.409 (build 463)
 

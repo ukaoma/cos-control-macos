@@ -1,13 +1,14 @@
 {
   "version": "0.5.410",
   "whatsNew": {
-    "summary": "Control supports phone enrollment and approval key changes with server 7.0.66.",
+    "summary": "Control supports phone enrollment and approval key changes with server 7.0.66. Setup rereads permissions after you return from System Settings. Plus everything in 0.5.409.",
     "sections": [
       {
         "title": "0.5.410",
         "items": [
           "In the pinned COS conversation on your phone, tap the down arrow in the Messages header to jump to the newest reply.",
-          "Use phone enrollment and approval key management with server 7.0.66."
+          "Use phone enrollment and approval key management with server 7.0.66.",
+          "The setup guide refreshes the Permissions badge when you return from System Settings."
         ]
       },
       {
