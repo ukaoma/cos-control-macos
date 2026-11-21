@@ -1,7 +1,7 @@
 {
   "version": "0.5.412",
   "whatsNew": {
-    "summary": "Queue a message with your phone passkey while a session is working. Read your COS thread full screen on the open Duo.",
+    "summary": "Queue a message with your phone passkey while a session is working. Read your COS thread full screen on the open Duo. Plus everything in 0.5.411.",
     "sections": [
       {
         "title": "0.5.412",
