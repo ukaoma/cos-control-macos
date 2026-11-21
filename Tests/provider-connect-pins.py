@@ -109,6 +109,9 @@ pin("jevKey" not in connect_views, "jev row", "the guide never touches the key")
 # Glasses section (contract 2026-10-09): replaces GlassesGuideRow, polls only as its own view task, never counted.
 pin("GlassesGuideRow" not in connect_views and "gotcos.com/wizard/#glasses-setup" in connect and "GuideExtras.glassesWizardURL" in connect_views, "glasses row", "the section replaces the link-only row and keeps the wizard link")
 guide_view = body(connect_views, "struct SetupGuideView: View {", "\n/// \"Finish setup")
+pin(".task { await permissions.refresh() }" in guide_view
+    and re.search(r"didBecomeActiveNotification\)\) \{ _ in\s+Task \{ await permissions\.refresh\(\) \}", guide_view),
+    "live setup permissions", "the setup badge rereads permission on open and on return from System Settings")
 pin('section("Glasses") {' in guide_view and "GlassesSetupRows(model: model, pairing: pairing" in guide_view, "glasses section", "the setup guide shows the Glasses section")
 pin(connect_views.count("await pairing.run(") == 1 and "await pairing.run(" in body(connect_views, "struct GlassesSetupRows: View {", "\n/// One Glasses row"), "glasses polling", "one polling site: the section's own task")
 pin('filter.correctionLevel = "Q"' in connect_views and "CIFilter.qrCodeGenerator()" in connect_views and ".interpolation(.none)" in connect_views, "glasses qr", "CoreImage, correction Q, crisp")

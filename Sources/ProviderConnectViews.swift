@@ -1274,6 +1274,10 @@ struct SetupGuideView: View {
             }
         }
         .providerPolling(provider)
+        .task { await permissions.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await permissions.refresh() }
+        }
         .task {
             guide.adoptServerTier(guide.voice?.explicitTier)
             await guide.refreshVoice()
