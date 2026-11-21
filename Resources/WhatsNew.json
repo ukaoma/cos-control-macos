@@ -1,7 +1,7 @@
 {
   "version": "0.5.411",
   "whatsNew": {
-    "summary": "Compare provider plan usage and forecasts in Sessions with server 7.0.68. Control supports phone enrollment and approval key changes with this release.",
+    "summary": "Compare provider plan usage and forecasts in Sessions with server 7.0.68. Control supports phone enrollment and approval key changes with this release. Plus everything in 0.5.410.",
     "sections": [
       {
         "title": "0.5.411",
