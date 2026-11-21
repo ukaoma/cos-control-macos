@@ -1,6 +1,6 @@
-## 0.5.412 (build 466) — Queue with passkey
+## 0.5.412 (build 466)
 
-Recognize the Control Web and signer assets shipped with server 7.0.69 for phone enrollment and approval key management. Working sessions can queue a message confirmed by the enrolled phone. The open Duo gains full-screen COS chat and a header shortcut to the latest message.
+Recognize the Control Web and signer assets shipped with server 7.0.69 for phone enrollment and approval key management. Working sessions can queue a message confirmed by the enrolled phone. The open Duo gains full-screen COS chat and a header shortcut to the latest message. Today on Control Web shows a lead sentence followed by short bullet points with important counts and times in bold.
 
 ## 0.5.411 (build 465)
 

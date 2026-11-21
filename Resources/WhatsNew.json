@@ -1,13 +1,14 @@
 {
   "version": "0.5.412",
   "whatsNew": {
-    "summary": "Queue a message with your phone passkey while a session is working. Read your COS thread full screen on the open Duo. Plus everything in 0.5.411.",
+    "summary": "Queue a message with your phone passkey while a session is working. Read your COS thread full screen on the open Duo. Scan Today with a lead sentence and short bullet points on Control Web. Plus everything in 0.5.411.",
     "sections": [
       {
         "title": "0.5.412",
         "items": [
           "In a working session, open the message actions and choose Queue with passkey. Confirm the words on your phone and return to the same session to see your message in line.",
           "In the COS thread on an open Duo, Full screen hides the recent messages and navigation lists. Use Jump to latest in the header and Exit full screen to bring the lists back.",
+          "On Control Web, Today leads with one sentence and puts each update on its own line. Counts and deadlines are emphasized.",
           "Control recognizes the phone approval pages shipped with server 7.0.69."
         ]
       },
