@@ -1,3 +1,7 @@
+## 0.5.411 (build 465)
+
+Compare provider plan usage and forecasts in Sessions with server 7.0.68. Control supports phone enrollment and approval key changes with this release.
+
 ## 0.5.410 (build 464)
 
 - Match server 7.0.66 for phone enrollment and Mac approval key changes. The previous private pair is Control 0.5.409 with server 7.0.65.
