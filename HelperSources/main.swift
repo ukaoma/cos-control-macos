@@ -2,6 +2,7 @@ import Foundation
 import Darwin
 import Security
 import CryptoKit
+import SQLite3
 // AppKit, for ONE call: NSWorkspace.urlForApplication(withBundleIdentifier:).
 // That is a LaunchServices registry lookup — it opens no app and reads no app
 // data, so the Import card can say whether Fireflies is on this Mac without a
@@ -14972,12 +14973,49 @@ final class COSControlHelper {
         return best?.file
     }
 
-    static func parseCursorTranscript(in jsonl: URL) -> (
+    // Cursor often omits times from JSONL. Only a unique assistant bubble in
+    // this same composer can supply a missing time for the original prose.
+    static func cursorReplyTimes(in file: URL, sessionId: String, matching texts: Set<String>) -> [String: String] {
+        guard !texts.isEmpty, UUID(uuidString: sessionId) != nil else { return [:] }
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        guard sqlite3_open_v2(file.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return [:] }
+        let sql = """
+            SELECT json_extract(value, '$.text'), json_extract(value, '$.createdAt')
+            FROM cursorDiskKV WHERE key >= ?1 || ':' AND key < ?1 || ';'
+              AND json_extract(value, '$.type') = 2 AND json_type(value, '$.text') = 'text'
+            """
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return [:] }
+        let prefix = "bubbleId:" + sessionId
+        guard sqlite3_bind_text(statement, 1, prefix, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) == SQLITE_OK else { return [:] }
+        var result: [String: String] = [:]
+        var seen = Set<String>()
+        var step = sqlite3_step(statement)
+        while step == SQLITE_ROW {
+            if let raw = sqlite3_column_text(statement, 0) {
+                let text = String(cString: raw).trimmingCharacters(in: .whitespacesAndNewlines)
+                if texts.contains(text) {
+                    if seen.insert(text).inserted, let timestamp = sqlite3_column_text(statement, 1) {
+                        result[text] = String(cString: timestamp)
+                    } else {
+                        result.removeValue(forKey: text)
+                    }
+                }
+            }
+            step = sqlite3_step(statement)
+        }
+        return step == SQLITE_DONE ? result : [:]
+    }
+
+    static func parseCursorTranscript(in jsonl: URL, composerDB: URL? = nil) -> (
         title: String, cwd: String, branch: String, sessionId: String,
         turns: [[String: String]], omittedTools: Int, omittedSidechain: Int
     ) {
         var title = ""
         var turns: [[String: String]] = []
+        var missing: [Int: String] = [:]
         var omittedTools = 0
         let sessionId = jsonl.deletingPathExtension().lastPathComponent
         forEachTranscriptLine(in: jsonl) { line in
@@ -14997,12 +15035,21 @@ final class COSControlHelper {
                     title = fallback
                 }
             }
+            if composerDB != nil, role == "assistant", (obj["timestamp"] as? String ?? "").isEmpty {
+                missing[turns.count] = text
+            }
             turns.append([
                 "id": "\(turns.count + 1)",
                 "role": role,
                 "text": redactSecrets(clipClaudeTurn(text)),
                 "timestamp": obj["timestamp"] as? String ?? "",
             ])
+        }
+        if let composerDB {
+            let times = cursorReplyTimes(in: composerDB, sessionId: sessionId, matching: Set(missing.values))
+            for (index, text) in missing {
+                if let time = times[text] { turns[index]["timestamp"] = time }
+            }
         }
         let cwd = jsonl.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().lastPathComponent
         return (title, workspaceLabel(cwd), "", sessionId, turns, omittedTools, 0)
@@ -15636,7 +15683,7 @@ final class COSControlHelper {
             windowed = ((try? found.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
                 > Self.agentSessionTailWindowBytes
             file = found
-            parsed = Self.parseCursorTranscript(in: found)
+            parsed = Self.parseCursorTranscript(in: found, composerDB: home.appendingPathComponent("Library/Application Support/Cursor/User/globalStorage/state.vscdb"))
         default:
             guard let found = Self.findClaudeSessionFile(
                 sessionId: sessionId,

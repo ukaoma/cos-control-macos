@@ -7050,9 +7050,7 @@ struct ClaudeSessionDetailPane: View {
                         }
                         ForEach(detail.turns) { turn in
                             VStack(alignment: .leading, spacing: 8) {
-                                Text(turn.isUser ? "YOU" : "ASSISTANT")
-                                    .font(COSType.mono(9.5, weight: .semibold))
-                                    .tracking(1.2)
+                                SessionTurnHeading(turn: turn)
                                 // 0.5.232: a reply is Markdown (headings, lists, tables,
                                 // code); what you typed is shown as you typed it.
                                 if turn.isUser {
@@ -7172,6 +7170,26 @@ struct ClaudeSessionDetailPane: View {
         case "cursor": Color(red: 0.42, green: 0.38, blue: 0.86)
         default: Color(red: 0.78, green: 0.45, blue: 0.22)
         }
+    }
+}
+
+struct SessionTurnHeading: View {
+    let turn: ClaudeSessionTurn
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(turn.isUser ? "YOU" : "ASSISTANT")
+                .font(COSType.mono(9.5, weight: .semibold))
+                .tracking(1.2)
+            if let date = ActivityHome.stamp(turn.timestamp) {
+                Text(date.formatted(date: Calendar.current.isDateInToday(date) ? .omitted : .abbreviated, time: .shortened))
+                    .help(date.formatted(date: .complete, time: .standard))
+            } else if !turn.isUser {
+                Text("Time unavailable")
+            }
+        }
+        .font(COSType.body(11))
+        .foregroundStyle(.secondary)
     }
 }
 
