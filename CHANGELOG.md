@@ -1,3 +1,7 @@
+## 0.5.414 (build 468)
+
+Sessions shows the local time beside each assistant reply, with the date on older replies. For Cursor transcripts that omit times, Control looks up the matching reply in the local Cursor database. If the time cannot be verified, the reply says “Time unavailable”. Pairs with server 7.0.70.
+
 ## 0.5.413 (build 467)
 
 Read the Today brief as a headline and supporting bullets. Server 7.0.70 leads with a job milestone or decision and moves the attention count to the end. The Mac can show available working-session details while the brief loads.
