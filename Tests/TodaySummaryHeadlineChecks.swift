@@ -22,6 +22,11 @@ import SwiftUI
         CTFontManagerRegisterFontsForURL(URL(fileURLWithPath: fontPath) as CFURL, .process, nil)
         let out = args.dropFirst().first.map { URL(fileURLWithPath: $0, isDirectory: true) }
         if let out { try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true) }
+        let copy = "Seven things can wait until tomorrow. The release is on 7.0.69. Marketing OS finished at 2:15 PM. Storage cleanup is idle."
+        let story = TodayStory(text: copy, isBrief: true, localPoints: ["old session"])
+        check(story.lead == "Seven things can wait until tomorrow." && story.points == ["The release is on 7.0.69.", "Marketing OS finished at 2:15 PM.", "Storage cleanup is idle."], "the lead and all three source sentences survive as separate rows")
+        let partial = TodayStory(text: "One agent is working.", isBrief: false, localPoints: ["Cleanup — Reviewing the schedule"])
+        check(partial.points == ["Cleanup — Reviewing the schedule"], "during loading, a real session detail survives")
         rules()
         holdRules()
         await render(column: 980, size: 25, spacing: 8, label: "wide-1634pt-window", out: out)
@@ -109,7 +114,7 @@ import SwiftUI
         var body: some View {
             VStack(alignment: .leading, spacing: 8) {
                 if held {
-                    TodayHeadlineText(text: page.text, font: .custom("Fraunces", size: size), lineSpacing: spacing, color: .black, resetKey: page.resetKey)
+                    TodayHeadlineText(text: page.text, font: .custom("Fraunces", size: size), lineSpacing: spacing, color: .black, isBrief: page.text != counts, resetKey: page.resetKey)
                 } else {
                     // 0.5.386, as todayHomeView drew it.
                     Text(page.text).font(.custom("Fraunces", size: size)).lineSpacing(spacing).foregroundStyle(Color.black)
@@ -221,6 +226,6 @@ import SwiftUI
         check(after[1] == after[0], "\(label): AFTER, a shorter rewrite moves nothing")
         check(after[2] > after[1], "\(label): AFTER, a longer rewrite gets its room (grows)")
         check(after[3] == after[2] && after[4] == after[2] && after[5] == after[2], "\(label): AFTER, shorter rewrites and the counts fallback move nothing once the block has grown")
-        check(after[6] < after[5] && abs(after[6] - before[6]) < 0.5, "\(label): AFTER, Refresh re-fits the block to the text shown (as before)")
+        check(after[6] < after[5] && after[6] > 0, "\(label): AFTER, Refresh re-fits the block to the structured brief")
     }
 }

@@ -9708,6 +9708,10 @@ extension ActivityWindow {
                     // T1: at a held height, so a rewrite never moves what is under it (TodayHeadlineHeight).
                     TodayHeadlineText(text: TodaySummary.headline(todayBriefCounts(frame, now: now), summary: todaySummaryShown(frame)),
                                       font: COSType.display(wide ? 25 : 22), lineSpacing: wide ? 8 : 6, color: TodayInk.ink,
+                                      isBrief: todaySummaryShown(frame) != nil,
+                                      localPoints: frame.reachable && frame.counts.sessionsKnown && todaySummaryShown(frame) == nil && today.summary.reply?.switchedOff != true
+                                          ? TodayStory.sessionPoints(todaySessions()) : [],
+                                      pointFont: COSType.body(wide ? 17 : 15), accent: TodayInk.accent,
                                       resetKey: ActivityHome.dayKey(now) + "|" + String(today.refresh.doneAt?.timeIntervalSince1970 ?? 0))
                     todaySummaryLine(frame, now: now)
                     todayAskAboutField(frame)

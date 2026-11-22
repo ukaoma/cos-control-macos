@@ -49,13 +49,46 @@ struct TodayHeadlineHeight: Equatable {
     }
 }
 
-/// The Today headline (the server's summary, or the local counts line) at a held height (TodayHeadlineHeight). The text
-/// itself is drawn exactly as before: the font, line spacing, ink and the 980 pt reading width come from the caller.
+/// Preserve each sentence of the original brief, including the last one if it has no final period.
+struct TodayStory {
+    var lead: String
+    var points: [String]
+
+    init(text: String, isBrief: Bool, localPoints: [String]) {
+        lead = text
+        points = localPoints
+        guard isBrief else { return }
+        var sentences: [String] = []
+        text.enumerateSubstrings(in: text.startIndex..<text.endIndex, options: .bySentences) { sentence, _, _, _ in
+            if let part = sentence?.trimmingCharacters(in: .whitespacesAndNewlines), !part.isEmpty { sentences.append(part) }
+        }
+        if let first = sentences.first { lead = first }
+        points = Array(sentences.dropFirst())
+    }
+
+    static func sessionPoints(_ sessions: [ClaudeSession]) -> [String] {
+        var points: [String] = []
+        for row in sessions where !row.isKeepWarm && (TodayHome.isWaiting(row) || TodayHome.isWorking(row)) {
+            let question = TodayHome.isWaiting(row) ? TodayHome.questionText(row) : nil
+            guard let detail = question ?? TodayHome.guarded(row.discussionSummary),
+                  let title = TodayHome.guarded(row.title) else { continue }
+            points.append(title + " — " + ActivityHome.clip(detail, TodaySummary.lineMax))
+            if points.count == 3 { break }
+        }
+        return points
+    }
+}
+
+/// The measured block includes both the lead and its supporting rows.
 struct TodayHeadlineText: View {
     let text: String
     let font: Font
     let lineSpacing: CGFloat
     let color: Color
+    var isBrief = false
+    var localPoints: [String] = []
+    var pointFont: Font = .body
+    var accent: Color = .accentColor
     /// The day and the last finished Refresh: a change lets the block fit its text again.
     let resetKey: String
     var maxWidth: CGFloat = 980
@@ -63,9 +96,20 @@ struct TodayHeadlineText: View {
     @State private var reserved: CGFloat = 0
 
     var body: some View {
-        Text(text)
-            .font(font)
-            .lineSpacing(lineSpacing)
+        let story = TodayStory(text: text, isBrief: isBrief, localPoints: localPoints)
+        VStack(alignment: .leading, spacing: 10) {
+            Text(verbatim: story.lead)
+                .font(font).lineSpacing(lineSpacing)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(story.points.indices, id: \.self) { index in
+                if index > 0 { Divider() }
+                HStack(alignment: .firstTextBaseline, spacing: 9) {
+                    Text("•").foregroundStyle(accent).accessibilityHidden(true)
+                    Text(verbatim: story.points[index]).lineSpacing(3)
+                }
+                .font(pointFont)
+            }
+        }
             .foregroundStyle(color)
             .frame(maxWidth: maxWidth, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
@@ -80,7 +124,6 @@ struct TodayHeadlineText: View {
                 let next = height.reset(key: key, now: Date())
                 if next != reserved { reserved = next }
             }
-            .accessibilityAddTraits(.isHeader)
     }
 }
 
