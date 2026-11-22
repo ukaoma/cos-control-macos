@@ -138,11 +138,12 @@ import Vision
     static func recognised(in window: NSWindow) -> [(text: String, frame: NSRect)] {
         guard let content = window.contentView, let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { return [] }
         content.cacheDisplay(in: content.bounds, to: rep)
-        guard let image = rep.cgImage else { return [] }
+        // Decode the same PNG pixels that render mode saves. The transient AppKit bitmap can give Vision a different read on a dark window.
+        guard let image = rep.representation(using: .png, properties: [:]) else { return [] }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
-        try? VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+        try? VNImageRequestHandler(data: image, options: [:]).perform([request])
         let size = content.bounds.size
         return (request.results ?? []).compactMap { observation in
             guard let text = observation.topCandidates(1).first?.string else { return nil }
