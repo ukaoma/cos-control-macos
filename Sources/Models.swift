@@ -1679,6 +1679,7 @@ struct QueuedSessionTurn: Identifiable, Sendable, Equatable {
     let preview: String
     let reason: String
     let settledAt: Double
+    let attachmentCount: Int
 
     var id: String { clientTurnId }
     var isWaiting: Bool { status == "waiting" }
@@ -1728,6 +1729,7 @@ struct QueuedSessionTurn: Identifiable, Sendable, Equatable {
         attempts = o["attempts"]?.int ?? 0
         preview = o["preview"]?.string ?? ""
         reason = o["reason"]?.string ?? ""
+        attachmentCount = o["attachments"]?.int ?? 0
         settledAt = o["settledAt"]?.double ?? 0
     }
 
@@ -1809,6 +1811,7 @@ struct SessionChatPendingTurn: Codable, Sendable {
     let prompt: String
     let sentAt: Double
     var turnEndAskID: String? = nil
+    var attachmentIds: [String]? = nil
     var questionArguments: [String] { TodayHome.validTurnEndAskID(turnEndAskID).map { ["--turn-end-ask-id", $0] } ?? [] }
 }
 

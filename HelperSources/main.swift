@@ -688,6 +688,7 @@ final class COSControlHelper {
         case "session-chat-send": try emitSessionChatSend(args: args)
         case "session-chat-queue": try emitSessionChatQueue(args: args)
         case "session-chat-queued": try emitSessionChatQueued(args: args)
+        case "session-chat-queue-edit": try emitSessionChatQueueEdit(args: args)
         case "session-chat-queue-cancel": try emitSessionChatQueueCancel(args: args)
         case "work-chat": try emitWorkChat()
         case "work-chat-capabilities": try emitWorkChatCapabilities()
@@ -8737,6 +8738,7 @@ final class COSControlHelper {
             "position": raw["position"] as? Int ?? -1,
             "queuedAt": raw["queuedAt"] as? Double ?? Double(raw["queuedAt"] as? Int ?? 0),
             "attempts": raw["attempts"] as? Int ?? 0,
+            "attachments": raw["attachments"] as? Int ?? 0,
             "preview": raw["preview"] as? String ?? "",
             "reason": raw["reason"] as? String ?? "",
             "settledAt": raw["settledAt"] as? Double ?? Double(raw["settledAt"] as? Int ?? 0),
@@ -21082,6 +21084,32 @@ final class COSControlHelper {
         ])
     }
 
+    private func sessionChatInput(args: [String]) throws -> (String, [String]) {
+        try Self.decodeChatInput(FileHandle.standardInput.readDataToEndOfFile(), withFiles: args.contains("--with-files"))
+    }
+
+    static func decodeChatInput(_ data: Data, withFiles: Bool) throws -> (String, [String]) {
+        let raw: String
+        var ids: [String] = []
+        if withFiles {
+            guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let words = object["prompt"] as? String,
+                  let files = Self.dropItMediaIds(object["attachmentIds"]), !files.isEmpty else {
+                throw HelperError.message("The attachments could not be read. Add the files again.")
+            }
+            raw = words
+            ids = files
+        } else {
+            raw = String(decoding: data, as: UTF8.self)
+        }
+        let prompt = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty else { throw HelperError.message("The message is empty") }
+        guard prompt.count <= 32_000 else {
+            throw HelperError.message("That message is too long for one turn (32,000 characters max)")
+        }
+        return (prompt, ids)
+    }
+
     private func emitSessionChatSend(args: [String]) throws {
         let (provider, threadId) = try sessionChatIds(args: args)
         let bindingId = try sessionChatHandle("--binding-id", in: args, pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{1,127}$")
@@ -21093,12 +21121,7 @@ final class COSControlHelper {
         // through `ps` for every process on the box, and the prompt is the
         // user's private instruction to an agent that will run tools. The
         // server refuses argv prompts one layer down for the same reason.
-        let promptData = FileHandle.standardInput.readDataToEndOfFile()
-        let prompt = String(decoding: promptData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty else { throw HelperError.message("The message is empty") }
-        guard prompt.count <= 32_000 else {
-            throw HelperError.message("That message is too long for one turn (32,000 characters max)")
-        }
+        let (prompt, files) = try sessionChatInput(args: args)
         var payload: [String: Any] = [
             "prompt": prompt,
             "epoch": epoch,
@@ -21119,6 +21142,7 @@ final class COSControlHelper {
         if let acknowledged = option("--acknowledged-revision", in: args), !acknowledged.isEmpty {
             payload["acknowledgedRevision"] = acknowledged
         }
+        if !files.isEmpty { payload["attachmentIds"] = files }
         let json = String(data: try JSONSerialization.data(withJSONObject: payload), encoding: .utf8) ?? "{}"
         let token = try speakerReviewToken()
         guard let response = request("/api/agent-sessions/bindings/\(bindingId)/turns", method: "POST", token: token, body: json, timeout: 30) else {
@@ -21174,17 +21198,13 @@ final class COSControlHelper {
     private func emitSessionChatQueue(args: [String]) throws {
         let (provider, threadId) = try sessionChatIds(args: args)
         let clientTurnId = try sessionChatHandle("--client-turn-id", in: args, pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$")
-        let promptData = FileHandle.standardInput.readDataToEndOfFile()
-        let prompt = String(decoding: promptData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty else { throw HelperError.message("The message is empty") }
-        guard prompt.count <= 32_000 else {
-            throw HelperError.message("That message is too long for one turn (32,000 characters max)")
-        }
-        let payload: [String: Any] = [
+        let (prompt, files) = try sessionChatInput(args: args)
+        var payload: [String: Any] = [
             "prompt": prompt,
             "clientTurnId": clientTurnId,
             "cosSessionId": Self.sessionChatCosSessionId,
         ]
+        if !files.isEmpty { payload["attachmentIds"] = files }
         let json = String(data: try JSONSerialization.data(withJSONObject: payload), encoding: .utf8) ?? "{}"
         let token = try speakerReviewToken()
         guard let response = request("/api/agent-sessions/\(provider)/\(threadId)/queued-turns", method: "POST", token: token, body: json, timeout: 30) else {
@@ -21235,6 +21255,22 @@ final class COSControlHelper {
         guard response.status == 200 else { throw HelperError.message("Server stopped") }
         let rows = (response.body?["turns"] as? [[String: Any]] ?? []).compactMap(Self.queuedTurnRow)
         emit(ok: true, message: "\(rows.count) queued", details: ["state": "listed", "turns": rows])
+    }
+
+    private func emitSessionChatQueueEdit(args: [String]) throws {
+        let (provider, threadId) = try sessionChatIds(args: args)
+        let id = try sessionChatHandle("--client-turn-id", in: args, pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$")
+        let (prompt, _) = try sessionChatInput(args: args)
+        let data = try JSONSerialization.data(withJSONObject: ["prompt": prompt])
+        let token = try speakerReviewToken()
+        guard let response = request("/api/agent-sessions/\(provider)/\(threadId)/queued-turns/\(id)",
+                                     method: "PATCH", token: token, body: String(decoding: data, as: UTF8.self), timeout: 15) else {
+            throw HelperError.message("Server stopped")
+        }
+        guard response.status == 200 else {
+            throw HelperError.message(response.body?["reasonCopy"] as? String ?? "The queued message could not be edited.")
+        }
+        emit(ok: true, message: "Updated", details: ["state": "updated"])
     }
 
     /// Cancel one waiting turn. The server refuses to recall a turn its adapter
@@ -22585,12 +22621,7 @@ final class COSControlHelper {
     private func emitSessionChatFork(args: [String]) throws {
         let (provider, threadId) = try sessionChatIds(args: args)
         // The fork PROMPT is a prompt: stdin, never argv, same rule as send.
-        let promptData = FileHandle.standardInput.readDataToEndOfFile()
-        let prompt = String(decoding: promptData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty else { throw HelperError.message("The message is empty") }
-        guard prompt.count <= 32_000 else {
-            throw HelperError.message("That message is too long for one turn (32,000 characters max)")
-        }
+        let (prompt, files) = try sessionChatInput(args: args)
         var payload: [String: Any] = ["prompt": prompt, "cosSessionId": Self.sessionChatCosSessionId]
         // 0.5.257: with a client id, server 6.63.0 answers 202 once its gates pass and runs the fork in the
         // background; `session-chat-fork-status` reads the outcome. An older server ignores the key.
@@ -22598,6 +22629,7 @@ final class COSControlHelper {
             guard Self.isClientForkId(clientForkId) else { throw HelperError.message("--client-fork-id is not a valid id") }
             payload["clientForkId"] = clientForkId
         }
+        if !files.isEmpty { payload["attachmentIds"] = files }
         let json = String(data: try JSONSerialization.data(withJSONObject: payload), encoding: .utf8) ?? "{}"
         let token = try speakerReviewToken()
         // An older server runs a real model turn in the fork before answering,
@@ -28139,6 +28171,17 @@ final class COSControlHelper {
                    "a bare 404 is a server before the queue route")
         try expect(Self.classifySessionChatCancel(status: 503, error: nil) == "unavailable",
                    "a 5xx is unavailable, never a cancellation")
+        let fileID = "m_1234567890abcdef12345678"
+        let envelope = try JSONSerialization.data(withJSONObject: ["prompt": " Read these ", "attachmentIds": [fileID]])
+        let input = try Self.decodeChatInput(envelope, withFiles: true)
+        try expect(input.0 == "Read these" && input.1 == [fileID], "a session turn carries the selected file")
+        let literal = try Self.decodeChatInput(envelope, withFiles: false)
+        try expect(literal.0 == String(decoding: envelope, as: UTF8.self) && literal.1.isEmpty, "JSON typed as a message stays text")
+        for invalid in [[], [fileID, fileID], ["/tmp/foo"]] {
+            let bad = try JSONSerialization.data(withJSONObject: ["prompt": "Read", "attachmentIds": invalid])
+            try expect((try? Self.decodeChatInput(bad, withFiles: true)) == nil, "invalid file selections fail before sending")
+        }
+
         let row = Self.queuedTurnRow(["clientTurnId": "abc-123", "status": "waiting", "position": 0,
                                       "queuedAt": 1_789_690_000_000, "attempts": 0, "preview": "Ship it"])
         try expect(row?["clientTurnId"] as? String == "abc-123" && row?["position"] as? Int == 0

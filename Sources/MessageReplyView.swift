@@ -249,12 +249,5 @@ struct MessageReplyBlock: View {
         }
     }
 
-    /// Add: files, several at once, from the open panel.
-    private func addFiles() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true; panel.canChooseDirectories = false; panel.allowsMultipleSelection = true
-        panel.prompt = "Attach"; panel.message = "Choose photos, video, PDFs or documents to send with your reply."
-        guard panel.runModal() == .OK else { return }
-        store.attach(panel.urls.map { ($0, $0.lastPathComponent) })
-    }
+    private func addFiles() { MacComposerFilePicker.choose(for: store) }
 }

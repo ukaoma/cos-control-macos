@@ -685,7 +685,7 @@ extension DropIt {
     static let askTextMax = 20_000
 
     static let attachHelp = "Attach photos or files"
-    static let addLabel = "Add"
+    static let addLabel = "Attach files"
     static let pasteLabel = "Paste"
     static let dropZoneLine = "Drop photos, video, PDFs or documents here, or paste a screenshot."
     static let dropZoneTarget = "Drop to attach to this message"

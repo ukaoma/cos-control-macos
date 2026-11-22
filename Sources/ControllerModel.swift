@@ -712,15 +712,17 @@ final class ControllerModel: ObservableObject {
     }()
     /// Reply in the message reader (D4): its own files and Asks, through the same helper and the same Today Work run as the COS
     /// chat's Ask, so the chat's composer is never touched by a reply. Wired by the reader (wireMessageReply).
-    lazy var messageReply: DropItStore = {
+    lazy var sessionFiles = makeFileStore(folder: "cos-session-attachments")
+    lazy var messageReply = makeFileStore(folder: "cos-message-reply-attachments")
+    private func makeFileStore(folder: String) -> DropItStore {
         let store = DropItStore()
-        store.stagingRoot = FileManager.default.temporaryDirectory.appendingPathComponent("cos-message-reply-attachments", isDirectory: true)
+        store.stagingRoot = FileManager.default.temporaryDirectory.appendingPathComponent(folder, isDirectory: true)
         store.run = { [weak self] arguments, input in
             guard let self else { throw HelperClientError.commandFailed("COS Control is closing.") }
             return try await self.runHelper(arguments, timeout: 40, stdinData: input)
         }
         return store
-    }()
+    }
     /// 0.5.372 (server Drop it P2): COS reaching out. Banners from the server's outbox, the reminders' local backup and the
     /// P2 settings (DropItP2Store, Sources/DropItP2.swift). Runs only while `status.dropIt.available`.
     /// Wired in a method, not in the lazy initializer: its closures mix isolations, which Swift 6 refuses in an initializer.
@@ -7652,7 +7654,15 @@ final class ControllerModel: ObservableObject {
         }
     }
 
+    private func removeSessionFiles(_ ids: [String]) {
+        for file in sessionFiles.attachments where file.mediaId.map(ids.contains) == true {
+            sessionFiles.removeAttachment(file.id)
+        }
+    }
+
     private func resetSessionChat() {
+        for file in sessionFiles.attachments { sessionFiles.removeAttachment(file.id) }
+        sessionFiles.line = nil
         clearChatQueue()
         chatPollTask?.cancel()
         chatPollTask = nil
@@ -7807,6 +7817,20 @@ final class ControllerModel: ObservableObject {
         sendChatMessage()
     }
 
+    private func sessionFileIDs() -> [String]? {
+        let files = sessionFiles.attachments
+        if files.contains(where: { $0.busy }) { chatRefusal = DropIt.filesWaitLine; return nil }
+        let ids = DropIt.readyIDs(files)
+        guard ids.count == files.count else { chatRefusal = DropIt.fileFailedLine; return nil }
+        return ids
+    }
+
+    private func sessionInput(_ prompt: String, files: [String], args: inout [String]) throws -> Data {
+        guard !files.isEmpty else { return Data(prompt.utf8) }
+        args.append("--with-files")
+        return try JSONSerialization.data(withJSONObject: ["prompt": prompt, "attachmentIds": files])
+    }
+
     func sendChatMessage() {
         if chatEditingTurn != nil { replaceChatQueuedTurn(); return }
         guard let session = openClaudeRow, !chatSending, !chatPolling else { return }
@@ -7832,10 +7856,11 @@ final class ControllerModel: ObservableObject {
         chatSupplement = nil
         chatChangedRevision = nil
         chatRetryAvailable = false
+        guard let files = sessionFileIDs() else { return }
         chatSending = true
         chatDidReattach = false
         Task { [weak self] in
-            await self?.performChatSend(session, prompt: prompt, turnEndAskID: turnEndAskID)
+            await self?.performChatSend(session, prompt: prompt, turnEndAskID: turnEndAskID, files: files)
         }
     }
 
@@ -7893,27 +7918,32 @@ final class ControllerModel: ObservableObject {
             chatRefusal = "That message is too long for one turn (32,000 characters max)."
             return
         }
+        guard let files = sessionFileIDs() else { return }
+        let forkFiles = chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty ? chatPendingTurn?.attachmentIds ?? [] : files
         let operation = UUID()
         chatForkOperation = operation
         chatForking = true
         chatRefusal = nil
         chatSupplement = nil
         Task { [weak self] in
-            await self?.performChatFork(session, prompt: prompt, operation: operation)
+            await self?.performChatFork(session, prompt: prompt, files: forkFiles, operation: operation)
         }
     }
 
-    private func performChatFork(_ session: ClaudeSession, prompt: String, operation: UUID) async {
+    private func performChatFork(_ session: ClaudeSession, prompt: String, files: [String], operation: UUID) async {
         defer { if chatForkOperation == operation { chatForking = false } }
         do {
-            let response = try await helper.run([
+            var args = [
                 "session-chat-fork",
                 "--provider", session.provider,
                 "--thread-id", session.sessionId,
-            ], timeout: 310, stdinData: Data(prompt.utf8))
+            ]
+            let input = try sessionInput(prompt, files: files, args: &args)
+            let response = try await helper.run(args, timeout: 310, stdinData: input)
             guard chatForkOperation == operation, openClaudeRow?.id == session.id else { return }
             switch response.details["state"]?.string ?? "" {
             case "forked":
+                removeSessionFiles(files)
                 let copy = response.details["reasonCopy"]?.string ?? "Copied into a new thread. Your original is untouched."
                 let fork = ClaudeSession(response.details["forkSession"])
                 chatMessages.append(SessionChatMessage(role: .status,
@@ -7975,7 +8005,7 @@ final class ControllerModel: ObservableObject {
         return binding
     }
 
-    private func performChatSend(_ session: ClaudeSession, prompt: String, turnEndAskID: String? = nil) async {
+    private func performChatSend(_ session: ClaudeSession, prompt: String, turnEndAskID: String? = nil, files: [String]) async {
         defer { chatSending = false }
         // 0.5.238: THE PET'S ORDER. A probe that saw the thread mid-turn parks the
         // message instead of attaching into the refusal it already predicted. The queue
@@ -7986,8 +8016,10 @@ final class ControllerModel: ObservableObject {
             return
         }
         if chatParkReason != nil {
-            switch await parkPetTurn(session, clientTurnId: UUID().uuidString, prompt: prompt) {
+            switch await parkPetTurn(session, clientTurnId: UUID().uuidString, prompt: prompt, files: files) {
             case .parked(let phase):
+                guard openClaudeRow?.id == session.id else { return }
+                removeSessionFiles(files)
                 await noteChatParked(session, prompt: prompt, phase: phase)
                 return
             case .failed(let copy):
@@ -8008,8 +8040,10 @@ final class ControllerModel: ObservableObject {
                 // like the pet does. If the queue says the thread is free after all, the
                 // attach's own refusal copy (with Retry and Fork) stays on screen.
                 if turnEndAskID == nil, let reason = lastAttachRefusalReason, Self.petQueueableReasons.contains(reason) {
-                    switch await parkPetTurn(session, clientTurnId: UUID().uuidString, prompt: prompt) {
+                    switch await parkPetTurn(session, clientTurnId: UUID().uuidString, prompt: prompt, files: files) {
                     case .parked(let phase):
+                        guard openClaudeRow?.id == session.id else { return }
+                        removeSessionFiles(files)
                         await noteChatParked(session, prompt: prompt, phase: phase)
                     case .failed(let copy):
                         chatRefusal = copy
@@ -8030,12 +8064,12 @@ final class ControllerModel: ObservableObject {
             clientTurnId: UUID().uuidString,
             prompt: prompt,
             sentAt: Date().timeIntervalSince1970,
-            turnEndAskID: turnEndAskID
+            turnEndAskID: turnEndAskID, attachmentIds: files
         )
         chatPendingTurn = pending
         persistPendingTurn(pending)
         chatMessages.append(SessionChatMessage(role: .user, text: prompt))
-        chatDraft = ""
+        if files.isEmpty { chatDraft = "" }
         await postChatTurn(session, pending: pending, acknowledgedRevision: nil)
     }
 
@@ -8096,10 +8130,15 @@ final class ControllerModel: ObservableObject {
         args += pending.questionArguments
         if let acknowledgedRevision { args += ["--acknowledged-revision", acknowledgedRevision] }
         do {
-            let response = try await helper.run(
-                args, timeout: 35, stdinData: Data(pending.prompt.utf8))
+            let files = pending.attachmentIds ?? []
+            let input = try sessionInput(pending.prompt, files: files, args: &args)
+            let response = try await helper.run(args, timeout: 35, stdinData: input)
             guard openClaudeRow?.id == session.id else { return }
             let state = response.details["state"]?.string ?? ""
+            if ["queued", "completed"].contains(state), !files.isEmpty {
+                removeSessionFiles(files)
+                if chatDraft.trimmingCharacters(in: .whitespacesAndNewlines) == pending.prompt { chatDraft = "" }
+            }
             switch state {
             case "queued":
                 startChatPoll(session, pending: pending)
@@ -8152,7 +8191,7 @@ final class ControllerModel: ObservableObject {
                 boundTo: binding.boundTo,
                 clientTurnId: pending.clientTurnId,
                 prompt: pending.prompt,
-                sentAt: pending.sentAt
+                sentAt: pending.sentAt, turnEndAskID: pending.turnEndAskID, attachmentIds: pending.attachmentIds
             )
             chatPendingTurn = rebased
             persistPendingTurn(rebased)
@@ -8171,8 +8210,11 @@ final class ControllerModel: ObservableObject {
             // not take (a thread that freed in between, or a provider it cannot
             // queue), so nothing that worked before is gone.
             if Self.petQueueableReasons.contains(reason) {
-                switch await parkPetTurn(session, clientTurnId: pending.clientTurnId, prompt: pending.prompt) {
+                switch await parkPetTurn(session, clientTurnId: pending.clientTurnId, prompt: pending.prompt, files: pending.attachmentIds ?? []) {
                 case .parked(let phase):
+                    guard openClaudeRow?.id == session.id else { return }
+                    removeSessionFiles(pending.attachmentIds ?? [])
+                    if chatDraft.trimmingCharacters(in: .whitespacesAndNewlines) == pending.prompt { chatDraft = "" }
                     chatMessages.append(SessionChatMessage(role: .status, text: phase.statusLine ?? "Queued."))
                     clearPendingTurn()
                     loadChatQueue()
@@ -8557,14 +8599,16 @@ final class ControllerModel: ObservableObject {
 
     private enum PetParkResult { case parked(PetSendPhase), threadFree, failed(String) }
 
-    private func parkPetTurn(_ session: ClaudeSession, clientTurnId: String, prompt: String) async -> PetParkResult {
+    private func parkPetTurn(_ session: ClaudeSession, clientTurnId: String, prompt: String, files: [String] = []) async -> PetParkResult {
         do {
-            let response = try await helper.run([
+            var args = [
                 "session-chat-queue",
                 "--provider", session.provider,
                 "--thread-id", session.sessionId,
                 "--client-turn-id", clientTurnId,
-            ], timeout: 35, stdinData: Data(prompt.utf8))
+            ]
+            let input = try sessionInput(prompt, files: files, args: &args)
+            let response = try await helper.run(args, timeout: 35, stdinData: input)
             switch response.details["state"]?.string ?? "" {
             case "parked":
                 rememberQueuedPrompt(clientTurnId, prompt)
@@ -8823,7 +8867,24 @@ final class ControllerModel: ObservableObject {
     /// appends, so with more than one waiting the edited message goes to the
     /// back of the line, and the card says so. A row the session already took
     /// cannot be replaced; the new text stays in the field to send fresh.
+    private func editQueuedWords(_ session: ClaudeSession, turn: QueuedSessionTurn, prompt: String) async throws {
+        let reply = try await helper.run(["session-chat-queue-edit", "--provider", session.provider,
+                                          "--thread-id", session.sessionId, "--client-turn-id", turn.clientTurnId],
+                                         timeout: 20, stdinData: Data(prompt.utf8))
+        guard reply.details["state"]?.string == "updated" else { throw HelperClientError.commandFailed("Edit was not confirmed.") }
+        rememberQueuedPrompt(turn.clientTurnId, prompt)
+    }
+
     private func performPetReplace(_ session: ClaudeSession, turn: QueuedSessionTurn, prompt: String) async {
+        if turn.attachmentCount > 0 {
+            do {
+                try await editQueuedWords(session, turn: turn, prompt: prompt)
+                petEditingTurn = nil
+                settlePetSend(session, .queued("Updated in place with its files."))
+                loadPetQueue()
+            } catch { settlePetSend(session, .failed(error.localizedDescription)) }
+            return
+        }
         let others = petQueuedTurns.filter { $0.isWaiting && $0.clientTurnId != turn.clientTurnId }.count
         switch await cancelQueuedTurn(session, turn) {
         case .cancelled:
@@ -8940,6 +9001,17 @@ final class ControllerModel: ObservableObject {
         chatSending = true
         Task { [weak self] in
             guard let self else { return }
+            if turn.attachmentCount > 0 {
+                defer { self.chatSending = false }
+                do {
+                    try await self.editQueuedWords(session, turn: turn, prompt: prompt)
+                    guard self.openClaudeRow?.id == session.id else { return }
+                    self.cancelEditingChatTurn()
+                    self.chatQueueNote = "Updated in place with its files."
+                    self.loadChatQueue()
+                } catch { self.chatQueueNote = error.localizedDescription }
+                return
+            }
             let others = self.chatQueuedTurns.filter { $0.isWaiting && $0.clientTurnId != turn.clientTurnId }.count
             switch await self.cancelQueuedTurn(session, turn) {
             case .cancelled:
@@ -8974,7 +9046,8 @@ final class ControllerModel: ObservableObject {
                 // Freed between cancel and park: the ordinary send takes the same
                 // text now. It owns chatSending from here.
                 self.chatSending = false
-                self.sendChatMessage()
+                if self.sessionFiles.attachments.isEmpty { self.sendChatMessage() }
+                else { self.chatQueueNote = "The session is free. Review your files before sending." }
             }
         }
     }

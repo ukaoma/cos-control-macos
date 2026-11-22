@@ -1,8 +1,15 @@
 {
-  "version": "0.5.415",
+  "version": "0.5.416",
   "whatsNew": {
-    "summary": "Your messages in Sessions now use the same right-aligned bubble as Messages. Plus everything in 0.5.414.",
+    "summary": "Attach files from your Mac in Sessions and Messages. Plus everything in 0.5.415.",
     "sections": [
+      {
+        "title": "0.5.416",
+        "items": [
+          "Use the paperclip in Sessions to send photos and documents with a message, queue them for a busy agent, or include them when forking a session.",
+          "In COS Messages and replies, choose Attach files to browse your Mac."
+        ]
+      },
       {
         "title": "0.5.415",
         "items": [

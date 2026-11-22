@@ -1,3 +1,7 @@
+## 0.5.416 (build 470)
+
+Attach Mac files to session messages and forks. COS Messages and replies now label the file picker “Attach files”. Pairs with server 7.0.71.
+
 ## 0.5.415 (build 469)
 
 Your messages in Sessions now use the same right-aligned bubble as Messages. Pairs with server 7.0.71.

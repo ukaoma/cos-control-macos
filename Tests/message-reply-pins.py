@@ -44,7 +44,7 @@ need("MessageReplyBlock" not in chat and 'Button("Copy turn") { model.copyArchiv
      "[archive] the day chat keeps Copy turn only (the web's archive day has no Reply)")
 for banned in (".sheet(", ".popover(", ".confirmationDialog(", ".alert(", "NSAlert"):
     need(banned not in view, "[inline] the reply block opens no sheet, popover or alert: " + banned)
-need("lazy var messageReply: DropItStore = {" in control and '"cos-message-reply-attachments"' in control,
+need('lazy var messageReply = makeFileStore(folder: "cos-message-reply-attachments")' in control and '"cos-message-reply-attachments"' in control,
      "[store] replies have their own store and staging folder, so the COS chat's composer and files are never touched")
 wire = body(win, "    func wireMessageReply() {", "\n    }\n")
 need("model.messageReply.askJob = messageReplyAskJob" in wire and "model.messageReply.askState = dropItAskState" in wire and "model.dropIt." not in wire,

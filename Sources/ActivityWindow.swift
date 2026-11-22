@@ -7132,7 +7132,7 @@ struct ClaudeSessionDetailPane: View {
                     .font(COSType.body(11.5)).foregroundStyle(.secondary)
                     .padding(.horizontal, 24).padding(.vertical, 12)
             } else if model.openClaudeRow?.isScheduledJob != true {
-                SessionChatComposer(model: model)
+                SessionChatComposer(model: model, files: model.sessionFiles)
             }
         }
         // 0.5.380: Quick Look on the private copy; closing it deletes the copy (SessionPreviewStore.quickLookURL).
@@ -7452,6 +7452,7 @@ struct ScheduledJobFacts: View {
 /// markdown) with the composer disabled, never a spinner.
 struct SessionChatComposer: View {
     @ObservedObject var model: ControllerModel
+    @ObservedObject var files: DropItStore
 
     var body: some View {
         if let session = model.openClaudeRow {
@@ -7567,7 +7568,27 @@ struct SessionChatComposer: View {
                 .padding(10)
                 .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
             }
+            if model.chatEditingTurn == nil {
+                if !files.attachments.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            ForEach(files.attachments) { file in
+                                DropItFileChip(file: file, remove: { files.removeAttachment(file.id) }, retry: { files.retryAttachment(file.id) })
+                            }
+                        }
+                    }.disabled(model.chatSending || model.chatForking || model.chatPolling)
+                }
+                if let line = files.line { Text(line).font(.callout).foregroundStyle(.secondary) }
+            }
             HStack(alignment: .bottom, spacing: 8) {
+                if model.chatEditingTurn == nil {
+                    Button { MacComposerFilePicker.choose(for: files) } label: {
+                        Image(systemName: "paperclip")
+                    }
+                    .help(DropIt.attachHelp)
+                    .accessibilityLabel(DropIt.addLabel)
+                    .disabled(model.chatSending || model.chatForking || model.chatPolling || files.attachments.count >= DropIt.maxAttachments)
+                }
                 TextField("Continue this session…", text: $model.chatDraft, axis: .vertical)
                     .textFieldStyle(.plain)
                     .cosField()
@@ -7577,6 +7598,7 @@ struct SessionChatComposer: View {
                 Button(model.chatEditingTurn == nil ? "Send" : "Replace") { model.sendChatMessage() }
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(model.chatSending || model.chatPolling || model.chatForking
+                        || (model.chatEditingTurn == nil && files.attachments.contains { $0.state != .ready })
                         || model.chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             // 0.5.362: words ⌘K placed here are ready, and Return does not send them. Say what to do.

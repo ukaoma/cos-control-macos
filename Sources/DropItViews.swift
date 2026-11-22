@@ -917,11 +917,18 @@ struct DropItComposerBox: View {
         }
     }
 
-    /// Add: files, several at once, from the open panel. Dragging is never required.
-    private func addFiles() {
+    private func addFiles() { MacComposerFilePicker.choose(for: store) }
+}
+
+@MainActor
+enum MacComposerFilePicker {
+    static func choose(for store: DropItStore) {
         let panel = NSOpenPanel()
-        panel.canChooseFiles = true; panel.canChooseDirectories = false; panel.allowsMultipleSelection = true
-        panel.prompt = "Attach"; panel.message = "Choose photos, video, PDFs or documents to send with your message."
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Attach"
+        panel.message = "Choose photos, videos or documents from this Mac."
         guard panel.runModal() == .OK else { return }
         store.attach(panel.urls.map { ($0, $0.lastPathComponent) })
     }

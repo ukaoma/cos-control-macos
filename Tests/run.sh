@@ -4131,7 +4131,7 @@ def need(cond, msg):
 send_start = helper.index("private func emitSessionChatSend")
 send_end = helper.index("private func emitSessionChatTurn")
 send = helper[send_start:send_end]
-need("readDataToEndOfFile" in send, "send does not read the prompt from stdin")
+need("try sessionChatInput(args: args)" in send and "FileHandle.standardInput.readDataToEndOfFile()" in helper[helper.index("private func sessionChatInput"):send_start], "send does not read the prompt from stdin")
 need('option("--text"' not in send and 'option("--prompt"' not in send,
      "send must not accept the prompt as an argv option")
 
@@ -4188,7 +4188,7 @@ need(model.count("chatCopyRecommendsFork(") >= 5,
 need("Fork with this message" in activity and "forkChatThread()" in activity,
      "the Fork button is not rendered")
 fork_send = helper[helper.index("private func emitSessionChatFork"):helper.index("private func emitSessionChatReply")]
-need("readDataToEndOfFile" in fork_send, "fork does not read the prompt from stdin")
+need("try sessionChatInput(args: args)" in fork_send, "fork does not read the prompt from stdin")
 need('option("--text"' not in fork_send and 'option("--prompt"' not in fork_send,
      "fork must not accept the prompt as an argv option")
 fork_done = re.search(r'case "forked":.*?case "route_absent"', model, re.S)
@@ -4197,7 +4197,7 @@ need(fork_done is not None and "clearPendingTurn()" in fork_done.group(0),
 
 # Composer mounts INSIDE ClaudeSessionDetailPane (the route regex above pins
 # the pane as the branch's first token) and consults the gate.
-need("SessionChatComposer(model: model)" in activity, "the composer is not mounted in the session pane")
+need("SessionChatComposer(model: model, files: model.sessionFiles)" in activity, "the composer is not mounted in the session pane")
 need("sessionChatGateMessage" in activity, "the composer does not consult the gate")
 need("model?.closeClaudeSession()" in activity, "windowWillClose does not tear the chat down")
 close_fn = re.search(r"func closeClaudeSession\(\).*?\n    \}", model, re.S)
@@ -5397,7 +5397,7 @@ need('Button(model.chatEditingTurn == nil ? "Send" : "Replace")' in activity_src
 refusal_src = model[model.index("private func handleChatRefusal("):]
 refusal_src = refusal_src[:refusal_src.index("\n    }\n")]
 need("if Self.petQueueableReasons.contains(reason) {" in refusal_src
-     and "parkPetTurn(session, clientTurnId: pending.clientTurnId, prompt: pending.prompt)" in refusal_src
+     and "parkPetTurn(session, clientTurnId: pending.clientTurnId, prompt: pending.prompt, files: pending.attachmentIds ?? [])" in refusal_src
      and refusal_src.index("parkPetTurn(") < refusal_src.index("chatRetryAvailable = true"),
      "the pane's wait-class refusal no longer parks before offering Retry")
 # 0.5.238: the pane parks on a probed-busy thread and on a busy attach, as the pet does.
