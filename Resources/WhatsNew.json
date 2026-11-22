@@ -1,8 +1,16 @@
 {
-  "version": "0.5.412",
+  "version": "0.5.413",
   "whatsNew": {
-    "summary": "Queue a message with your phone passkey while a session is working. Read your COS thread full screen on the open Duo. Scan Today with a lead sentence and short bullet points on Control Web. Plus everything in 0.5.411.",
+    "summary": "See the latest job milestone or decision first in Today. Read supporting agent updates as bullets on your Mac. Plus everything in 0.5.412.",
     "sections": [
+      {
+        "title": "0.5.413",
+        "items": [
+          "Today puts the latest reported milestone or a decision first. The count of what needs your attention follows the job updates.",
+          "On Mac, the lead is followed by a bullet for each supporting update. While the brief loads, available details from working or waiting sessions can appear below the local headline.",
+          "Control recognizes the phone approval pages shipped with server 7.0.70."
+        ]
+      },
       {
         "title": "0.5.412",
         "items": [

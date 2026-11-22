@@ -1,3 +1,7 @@
+## 0.5.413 (build 467)
+
+Read the Today brief as a headline and supporting bullets. Server 7.0.70 leads with a job milestone or decision and moves the attention count to the end. The Mac can show available working-session details while the brief loads.
+
 ## 0.5.412 (build 466)
 
 Recognize the Control Web and signer assets shipped with server 7.0.69 for phone enrollment and approval key management. Working sessions can queue a message confirmed by the enrolled phone. The open Duo gains full-screen COS chat and a header shortcut to the latest message. Today on Control Web shows a lead sentence followed by short bullet points with important counts and times in bold.
