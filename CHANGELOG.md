@@ -1,3 +1,7 @@
+## 0.5.415 (build 469)
+
+Your messages in Sessions now use the same right-aligned bubble as Messages. Pairs with server 7.0.71.
+
 ## 0.5.414 (build 468)
 
 Sessions shows the local time beside each assistant reply, with the date on older replies. For Cursor transcripts that omit times, Control looks up the matching reply in the local Cursor database. If the time cannot be verified, the reply says “Time unavailable”. Pairs with server 7.0.70.

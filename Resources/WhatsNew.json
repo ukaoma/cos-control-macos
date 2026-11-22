@@ -1,8 +1,15 @@
 {
-  "version": "0.5.414",
+  "version": "0.5.415",
   "whatsNew": {
-    "summary": "See when each assistant replied in Sessions on your Mac. Plus everything in 0.5.413.",
+    "summary": "Your messages in Sessions now use the same right-aligned bubble as Messages.",
     "sections": [
+      {
+        "title": "0.5.415",
+        "items": [
+          "Your messages sit on the right in a tinted bubble. Agent replies stay on the left with room for longer answers.",
+          "Control recognizes the phone approval pages shipped with server 7.0.71."
+        ]
+      },
       {
         "title": "0.5.414",
         "items": [

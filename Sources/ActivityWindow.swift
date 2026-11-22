@@ -6545,6 +6545,7 @@ struct ActivityWindow: View {
 /// stays as typed, like a session's user turn. Copy turn and Copy + images read the stored
 /// turn (`turnClipboardText`, the media handoff), never this view, so they copy the raw text.
 struct ActivityMessageCard: View {
+    static let sentShape = UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18, style: .continuous)
     let label: String
     let text: String
     let tint: Color
@@ -6578,8 +6579,8 @@ struct ActivityMessageCard: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 14).padding(.vertical, 10)
-                .background(UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18, style: .continuous).fill(DropInk.youBg))
-                .overlay(UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18, style: .continuous).stroke(DropInk.youEdgeReader, lineWidth: 1))
+                .background(Self.sentShape.fill(DropInk.youBg))
+                .overlay(Self.sentShape.stroke(DropInk.youEdgeReader, lineWidth: 1))
             if let caption {
                 Text(caption).font(COSType.body(12)).foregroundStyle(DropInk.tertiary).padding(.trailing, 4)
                     .accessibilityHidden(caption == MessageSides.youCaption)
@@ -7066,13 +7067,7 @@ struct ClaudeSessionDetailPane: View {
                                 // 0.5.380: the files and images this turn made, as cards that open with Quick Look.
                                 SessionPreviewTurnCards(store: model.sessionPreviews, turnID: turn.id)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(16)
-                            .background(COSPalette.card, in: RoundedRectangle(cornerRadius: 13))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 13)
-                                    .stroke((turn.isUser ? ActivitySection.sessions.tint : COSPalette.green).opacity(0.22), lineWidth: 1)
-                            )
+                            .modifier(SessionTurnBubble(isUser: turn.isUser))
                         }
                         // Cards whose reply is not among the turns shown (no time to place them by, or older).
                         SessionPreviewUnplacedCards(store: model.sessionPreviews)
@@ -7169,6 +7164,29 @@ struct ClaudeSessionDetailPane: View {
         case "codex": Color(red: 0.10, green: 0.55, blue: 0.48)
         case "cursor": Color(red: 0.42, green: 0.38, blue: 0.86)
         default: Color(red: 0.78, green: 0.45, blue: 0.22)
+        }
+    }
+}
+
+private struct SessionTurnBubble: ViewModifier {
+    let isUser: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if isUser {
+            content
+                .foregroundStyle(DropInk.youInk)
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(ActivityMessageCard.sentShape.fill(DropInk.youBg))
+                .overlay(ActivityMessageCard.sentShape.stroke(DropInk.youEdgeReader, lineWidth: 1))
+                .frame(maxWidth: 560, alignment: .trailing)
+                .padding(.leading, 28)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        } else {
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+                .background(COSPalette.card, in: RoundedRectangle(cornerRadius: 13))
+                .overlay(RoundedRectangle(cornerRadius: 13).stroke(COSPalette.line, lineWidth: 1))
         }
     }
 }
