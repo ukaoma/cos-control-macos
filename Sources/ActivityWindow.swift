@@ -7576,28 +7576,28 @@ struct SessionChatComposer: View {
                                 DropItFileChip(file: file, remove: { files.removeAttachment(file.id) }, retry: { files.retryAttachment(file.id) })
                             }
                         }
-                    }.disabled(model.chatSending || model.chatForking || model.chatPolling)
+                    }.disabled(model.chatSending || model.chatForking)
                 }
                 if let line = files.line { Text(line).font(.callout).foregroundStyle(.secondary) }
             }
             HStack(alignment: .bottom, spacing: 8) {
-                if model.chatEditingTurn == nil {
+                if model.chatEditingTurn == nil, model.status.sessionAttachmentLimit > 0 {
                     Button { MacComposerFilePicker.choose(for: files) } label: {
                         Image(systemName: "paperclip")
                     }
-                    .help(DropIt.attachHelp)
+                    .help("Attach files from this Mac")
                     .accessibilityLabel(DropIt.addLabel)
-                    .disabled(model.chatSending || model.chatForking || model.chatPolling || files.attachments.count >= DropIt.maxAttachments)
+                    .disabled(model.chatSending || model.chatForking || files.attachments.count >= model.status.sessionAttachmentLimit)
                 }
                 TextField("Continue this session…", text: $model.chatDraft, axis: .vertical)
                     .textFieldStyle(.plain)
                     .cosField()
                     .lineLimit(1...6)
-                    .disabled(model.chatSending || model.chatPolling || model.chatForking)
+                    .disabled(model.chatSending || model.chatForking)
                     .onSubmit { model.submitChatFromReturn() }
-                Button(model.chatEditingTurn == nil ? "Send" : "Replace") { model.sendChatMessage() }
+                Button(model.chatEditingTurn != nil ? "Replace" : (model.chatPolling || model.chatParkHint != nil ? "Queue message" : "Send")) { model.sendChatMessage() }
                     .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(model.chatSending || model.chatPolling || model.chatForking
+                    .disabled(model.chatSending || model.chatForking
                         || (model.chatEditingTurn == nil && files.attachments.contains { $0.state != .ready })
                         || model.chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }

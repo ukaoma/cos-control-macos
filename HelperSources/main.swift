@@ -683,6 +683,7 @@ final class COSControlHelper {
         case "session-hooks-status": try emitSessionHooksStatus()
         case "session-hooks-install": try withMutationLock { try emitSessionHooksInstall() }
         case "session-reveal": try emitSessionReveal(args: args)
+        case "session-file-upload": try emitDropItUpload(readBoundedStdin(16_384), sessionOriginal: true)
         case "session-chat-attachability": try emitSessionChatAttachability(args: args)
         case "session-chat-attach": try emitSessionChatAttach(args: args)
         case "session-chat-send": try emitSessionChatSend(args: args)
@@ -3031,6 +3032,8 @@ final class COSControlHelper {
             "pairingSupported": PairingCore.supported(health: health),
             "threadAttachEnabled": threadAttachEnabled ?? NSNull(),
             "threadAttachProviders": threadAttachProviders,
+            "threadTurnAttachments": health?["threadTurnAttachments"] as? Int ?? 0,
+            "threadTurnFileBytes": health?["threadTurnFileBytes"] as? Int ?? 0,
             "videoUploadV2Supported": videoUploadV2Supported,
             "videoUploadV2Enabled": videoUploadV2Enabled ?? NSNull(),
             "videoUploadV2Receiving": videoUploadStatus?["receiving"] ?? 0,
@@ -19848,19 +19851,27 @@ final class COSControlHelper {
     static let dropItUploadLimits: [String: Int] = ["photo": 2 * 1024 * 1024, "doc": 64 * 1024 * 1024, "video": 100 * 1024 * 1024]
 
     /// The upload's request, or nil for anything outside the grammar (never sent).
-    static func dropItUploadRequest(_ stdin: Data, read: (String) -> Data?) -> (path: String, body: Data, headers: [String: String], json: Bool)? {
+    static func dropItUploadRequest(_ stdin: Data, sessionOriginal: Bool = false, read: (String) -> Data?) -> (path: String, body: Data, headers: [String: String], json: Bool)? {
         guard let object = try? JSONSerialization.jsonObject(with: stdin) as? [String: Any],
               Set(object.keys).isSubset(of: ["path", "name", "kind", "mime", "capturedAt"]),
               let path = object["path"] as? String, path.hasPrefix("/"), !path.contains("\u{0}"),
               let name = dropItPlain(object["name"], max: 120), !name.isEmpty,
-              let kind = object["kind"] as? String, let types = dropItUploadTypes[kind], let limit = dropItUploadLimits[kind],
-              let mime = object["mime"] as? String, types.contains(mime) else { return nil }
+              let kind = object["kind"] as? String, let types = dropItUploadTypes[kind], let ordinaryLimit = dropItUploadLimits[kind],
+              let mime = object["mime"] as? String else { return nil }
+        let limit: Int
+        if sessionOriginal {
+            guard mime.utf8.count <= 128, dropItMatches(mime, "\\A[a-z0-9][a-z0-9.+-]*/[a-z0-9][a-z0-9.+-]*\\z") else { return nil }
+            limit = ["video/mp4", "video/quicktime"].contains(mime) ? 100 * 1024 * 1024 : 64 * 1024 * 1024
+        } else {
+            guard types.contains(mime) else { return nil }
+            limit = ordinaryLimit
+        }
         let captured = dropItPlain(object["capturedAt"], max: 40) ?? ""
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), !isDirectory.boolValue,
               let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber,
               size.intValue > 0, size.intValue <= limit, let bytes = read(path), bytes.count == size.intValue else { return nil }
-        if kind == "photo" {
+        if kind == "photo", !sessionOriginal {
             var image: [String: Any] = ["data": bytes.base64EncodedString(), "label": name]
             if !captured.isEmpty { image["capturedAt"] = captured }
             guard let body = try? JSONSerialization.data(withJSONObject: ["images": [image], "kind": "user_photo"]) else { return nil }
@@ -19869,6 +19880,7 @@ final class COSControlHelper {
         var headers = ["Content-Type": mime,
                        "X-COS-Filename": name.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? "file"]
         if !captured.isEmpty { headers["X-COS-Captured-At"] = captured }
+        if sessionOriginal { headers["X-COS-Purpose"] = "session-turn" }
         return ("/api/media/file", bytes, headers, false)
     }
 
@@ -19886,8 +19898,8 @@ final class COSControlHelper {
         return out
     }
 
-    private func emitDropItUpload(_ input: Data) throws {
-        guard let call = Self.dropItUploadRequest(input, read: { try? Data(contentsOf: URL(fileURLWithPath: $0), options: .mappedIfSafe) }) else {
+    private func emitDropItUpload(_ input: Data, sessionOriginal: Bool = false) throws {
+        guard let call = Self.dropItUploadRequest(input, sessionOriginal: sessionOriginal, read: { try? Data(contentsOf: URL(fileURLWithPath: $0), options: .mappedIfSafe) }) else {
             throw HelperError.message("That Drop it upload is not valid")
         }
         guard let token = try? readToken() else {

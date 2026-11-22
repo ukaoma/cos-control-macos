@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import ImageIO
+import UniformTypeIdentifiers
 
 // MARK: Drop it (0.5.371, server Drop it P1)
 //
@@ -733,6 +734,17 @@ extension DropIt {
         }
         return .failure(FileRefusal(name + " cannot be attached. " + attachKinds))
     }
+    static func classifyForSession(name: String, bytes: Int64, limit: Int64, secret: Bool) -> Result<(kind: FileKind, mime: String), FileRefusal> {
+        if secret { return .failure(FileRefusal(name + " looks like a secrets file, so it was not attached.")) }
+        guard bytes > 0 else { return .failure(FileRefusal(name + " is empty or unreadable.")) }
+        let ext = (name as NSString).pathExtension.lowercased()
+        let mime = videoTypes[ext] ?? UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
+        let isVideo = ["video/mp4", "video/quicktime"].contains(mime)
+        let cap = isVideo ? videoMaxBytes : limit
+        guard bytes <= cap else { return .failure(FileRefusal(name + " exceeds the " + sizeText(cap) + " limit.")) }
+        return .success((isVideo ? .video : (mime.hasPrefix("image/") ? .photo : .doc), mime))
+    }
+
     /// A sent file's kind from its name, for its symbol.
     static func fileKind(name: String) -> FileKind {
         let ext = (name as NSString).pathExtension.lowercased()
@@ -759,10 +771,11 @@ extension DropIt {
         var error: String?
         /// Copies this composer made (a paste, a resized photo): removed with the attachment.
         var owned: [URL] = []
+        var sessionOriginal = false
         var busy: Bool { state == .preparing || state == .uploading }
         var meta: String {
             switch state {
-            case .preparing: kind == .photo ? "Resizing" : "Preparing"
+            case .preparing: kind == .photo && !sessionOriginal ? "Resizing" : "Preparing"
             case .uploading: "Uploading"
             case .failed: error ?? "Did not upload"
             case .ready: sizeText(bytes)
@@ -803,7 +816,7 @@ extension DropIt {
         let stamp = ISO8601DateFormatter().string(from: capturedAt)
         guard file.source.isFileURL, let data = json(["path": file.source.path, "name": String(file.name.prefix(120)), "kind": file.kind.rawValue,
                                                      "mime": file.mime, "capturedAt": stamp]) else { return nil }
-        return (call("upload"), data)
+        return (file.sessionOriginal ? ["session-file-upload"] : call("upload"), data)
     }
 
     /// The server's media id, or the chip's words for why it did not go up (web parity: UPLOAD_COPY).
@@ -1054,6 +1067,8 @@ final class DropItStore: ObservableObject {
     /// `capabilities.dropIt.attachments` (6.99.13): how many files a drop takes. nil or 0: words only.
     var dropTakes: Int?
     /// The card files' secret-name rule (WorkCardFiles.looksSecret), set by the app.
+    var sessionByteLimit: () -> Int64 = { 0 }
+    var attachmentLimit: () -> Int = { DropIt.maxAttachments }
     var isSecret: (String) -> Bool = { _ in false }
     /// Where resized photos and pasted screenshots wait to go up: this user's only, never iCloud.
     var stagingRoot = FileManager.default.temporaryDirectory.appendingPathComponent("cos-drop-it-attachments", isDirectory: true)
@@ -1424,19 +1439,24 @@ final class DropItStore: ObservableObject {
         var refusals = extra
         for file in files {
             let owned = file.owned
-            guard attachments.count < DropIt.maxAttachments else {
+            guard attachments.count < min(attachmentLimit(), DropIt.maxAttachments) else {
                 refusals.append("Up to 5 attachments per message. " + file.name + " was not added.")
                 if owned { try? FileManager.default.removeItem(at: file.url) }
                 continue
             }
             let bytes = ((try? FileManager.default.attributesOfItem(atPath: file.url.path))?[.size] as? NSNumber)?.int64Value ?? 0
-            switch DropIt.classify(name: file.name, bytes: bytes, secret: isSecret(file.name)) {
+            let limit = sessionByteLimit()
+            let kind = limit > 0
+                ? DropIt.classifyForSession(name: file.name, bytes: bytes, limit: limit, secret: isSecret(file.name))
+                : DropIt.classify(name: file.name, bytes: bytes, secret: isSecret(file.name))
+            switch kind {
             case .failure(let refusal):
                 refusals.append(refusal.line)
                 if owned { try? FileManager.default.removeItem(at: file.url) }
             case .success(let what):
-                let item = DropIt.Attachment(id: DropIt.newDropID(), name: file.name, kind: what.kind, mime: what.mime, bytes: bytes, source: file.url,
+                var item = DropIt.Attachment(id: DropIt.newDropID(), name: file.name, kind: what.kind, mime: what.mime, bytes: bytes, source: file.url,
                                              owned: owned ? [file.url] : [])
+                item.sessionOriginal = limit > 0
                 attachments.append(item)
                 Task { await upload(item.id) }
             }
@@ -1484,7 +1504,7 @@ final class DropItStore: ObservableObject {
     /// One file up: a photo is resized first. A file removed while it goes up is let go (its answer is dropped).
     private func upload(_ id: String) async {
         guard var file = attachments.first(where: { $0.id == id }) else { return }
-        if file.kind == .photo, file.thumb == nil {
+        if file.kind == .photo, !file.sessionOriginal, file.thumb == nil {
             let source = file.source
             let jpeg = await Task.detached { DropIt.photoJPEG(source) }.value
             guard attachments.contains(where: { $0.id == id }) else { return }

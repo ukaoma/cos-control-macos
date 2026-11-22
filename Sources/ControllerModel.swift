@@ -712,14 +712,20 @@ final class ControllerModel: ObservableObject {
     }()
     /// Reply in the message reader (D4): its own files and Asks, through the same helper and the same Today Work run as the COS
     /// chat's Ask, so the chat's composer is never touched by a reply. Wired by the reader (wireMessageReply).
-    lazy var sessionFiles = makeFileStore(folder: "cos-session-attachments")
+    lazy var sessionFiles: DropItStore = {
+        let store = makeFileStore(folder: "cos-session-attachments")
+        store.sessionByteLimit = { [weak self] in self?.status.sessionFileByteLimit ?? 0 }
+        store.attachmentLimit = { [weak self] in self?.status.sessionAttachmentLimit ?? 0 }
+        store.isSecret = { WorkCardFiles.looksSecret(name: $0) }
+        return store
+    }()
     lazy var messageReply = makeFileStore(folder: "cos-message-reply-attachments")
     private func makeFileStore(folder: String) -> DropItStore {
         let store = DropItStore()
         store.stagingRoot = FileManager.default.temporaryDirectory.appendingPathComponent(folder, isDirectory: true)
         store.run = { [weak self] arguments, input in
             guard let self else { throw HelperClientError.commandFailed("COS Control is closing.") }
-            return try await self.runHelper(arguments, timeout: 40, stdinData: input)
+            return try await self.runHelper(arguments, timeout: arguments.first == "session-file-upload" ? 190 : 40, stdinData: input)
         }
         return store
     }
@@ -7819,6 +7825,7 @@ final class ControllerModel: ObservableObject {
 
     private func sessionFileIDs() -> [String]? {
         let files = sessionFiles.attachments
+        guard files.count <= status.sessionAttachmentLimit else { chatRefusal = "This server cannot take the selected files."; return nil }
         if files.contains(where: { $0.busy }) { chatRefusal = DropIt.filesWaitLine; return nil }
         let ids = DropIt.readyIDs(files)
         guard ids.count == files.count else { chatRefusal = DropIt.fileFailedLine; return nil }
@@ -7833,7 +7840,7 @@ final class ControllerModel: ObservableObject {
 
     func sendChatMessage() {
         if chatEditingTurn != nil { replaceChatQueuedTurn(); return }
-        guard let session = openClaudeRow, !chatSending, !chatPolling else { return }
+        guard let session = openClaudeRow, !chatSending, !chatForking else { return }
         if let line = KeyLanes.refusal(sessionID: session.sessionId) { chatRefusal = line; return }
         let prompt = chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { return }
@@ -7858,6 +7865,26 @@ final class ControllerModel: ObservableObject {
         chatRetryAvailable = false
         guard let files = sessionFileIDs() else { return }
         chatSending = true
+        if chatPolling {
+            guard turnEndAskID == nil else {
+                chatSending = false
+                chatRefusal = "The session is working. An answer to a question cannot be queued."
+                return
+            }
+            Task {
+                let result = await parkPetTurn(session, clientTurnId: UUID().uuidString, prompt: prompt, files: files)
+                guard openClaudeRow?.id == session.id else { return }
+                defer { chatSending = false }
+                switch result {
+                case .parked(let phase):
+                    removeSessionFiles(files)
+                    await noteChatParked(session, prompt: prompt, phase: phase)
+                case .threadFree: chatRefusal = "The turn just finished. Send your message when the reply appears."
+                case .failed(let copy): chatRefusal = copy
+                }
+            }
+            return
+        }
         chatDidReattach = false
         Task { [weak self] in
             await self?.performChatSend(session, prompt: prompt, turnEndAskID: turnEndAskID, files: files)

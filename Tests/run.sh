@@ -5389,7 +5389,7 @@ need("if petEditingTurn != nil { cancelEditingPetTurn() } else { closePetCompose
      "Escape closes the card under an edit instead of folding the edit first")
 need("QueuedSessionTurn.cancelVerdict(state: state, status: status)" in model,
      "the cancel outcome no longer reads the settled status; a delivered row would read cancelled")
-need('Button(model.chatEditingTurn == nil ? "Send" : "Replace")' in activity_src
+need('Button(model.chatEditingTurn != nil ? "Replace" : (model.chatPolling || model.chatParkHint != nil ? "Queue message" : "Send"))' in activity_src
      and 'Button("Edit") { model.beginEditingChatTurn(turn) }' in activity_src
      and 'Button("Keep it as it was") { model.cancelEditingChatTurn() }' in activity_src,
      "the pane lost Edit, Keep it as it was, or the Replace label")

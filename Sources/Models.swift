@@ -313,6 +313,8 @@ struct ServerStatus: Sendable {
     var threadAttachSupported = false
     /// Server 6.67.0+: /api/health carries capabilities.pairing (the Glasses section of the setup guide).
     var pairingSupported = false
+    var sessionAttachmentLimit = 0
+    var sessionFileByteLimit: Int64 = 0
     var threadAttachEnabled: Bool?
     /// Optional on purpose: absent means a server too old to report it, and the
     /// panel must then leave the toggle where it is rather than force it off.
@@ -563,6 +565,8 @@ struct ServerStatus: Sendable {
         tasksGate = details["tasksGate"]?.string
         threadAttachSupported = details["threadAttachSupported"]?.bool ?? false
         pairingSupported = details["pairingSupported"]?.bool ?? false
+        sessionAttachmentLimit = min(5, max(0, details["threadTurnAttachments"]?.int ?? 0))
+        sessionFileByteLimit = Int64(min(64 * 1024 * 1024, max(0, details["threadTurnFileBytes"]?.int ?? 0)))
         threadAttachEnabled = details["threadAttachEnabled"]?.bool
         claudeSessionsEnabled = details["claudeSessionsEnabled"]?.bool
         threadAttachProviders = (details["threadAttachProviders"]?.array ?? []).compactMap(\.string)

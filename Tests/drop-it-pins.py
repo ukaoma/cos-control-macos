@@ -129,7 +129,7 @@ need('if !attachmentIds.isEmpty { job["attachmentIds"] = Array(attachmentIds.pre
 need(window.count("        wireDropItComposer()\n") == 2 and "model.dropIt.dropTakes = model.status.dropIt.attachments" in window
      and "model.dropIt.isSecret = { WorkCardFiles.looksSecret(name: $0) }" in window, "composer wiring", "the chat and ⌘K both wire Ask, the drop file limit and the secrets rule")
 need('"dropItAttachments": files.map { $0 as Any } ?? NSNull()' in helper and 'attachments: details["dropItAttachments"]?.int' in models, "capability files", "capabilities.dropIt.attachments is read")
-need('if op == "upload" { try emitDropItUpload(input); return }' in helper and "progress(" not in between(helper, "    private func emitDropItUpload(_ input: Data) throws {", "\n    }\n"),
+need('if op == "upload" { try emitDropItUpload(input); return }' in helper and "progress(" not in between(helper, "    private func emitDropItUpload(_ input: Data, sessionOriginal: Bool = false) throws {", "\n    }\n"),
      "uploads", "the upload is its own op and writes nothing but its answer")
 
 # ── The capability.
