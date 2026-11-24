@@ -1,3 +1,7 @@
+## 0.5.418 (build 472)
+
+- Keep typing in Sessions when you fold or unfold the Duo.
+
 ## 0.5.417 (build 471)
 
 Control recognizes the private server 7.0.72 web assets for the Duo Sessions layout fix.

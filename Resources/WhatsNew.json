@@ -1,8 +1,14 @@
 {
-  "version": "0.5.417",
+  "version": "0.5.418",
   "whatsNew": {
-    "summary": "Sessions fills the Duo screen when you fold or unfold it.",
+    "summary": "Keep typing in Sessions when you fold or unfold the Duo.",
     "sections": [
+      {
+        "title": "0.5.418",
+        "items": [
+          "The reply field and Send stay in the visible part of the screen as the Sessions layout changes."
+        ]
+      },
       {
         "title": "0.5.417",
         "items": [
