@@ -1,8 +1,14 @@
 {
-  "version": "0.5.416",
+  "version": "0.5.417",
   "whatsNew": {
-    "summary": "Attach files from your Mac in Sessions and Messages. Plus everything in 0.5.415.",
+    "summary": "Sessions fills the Duo screen when you fold or unfold it.",
     "sections": [
+      {
+        "title": "0.5.417",
+        "items": [
+          "The Sessions reader fills the available height. In Usage, the navigation stays visible as you scroll."
+        ]
+      },
       {
         "title": "0.5.416",
         "items": [
