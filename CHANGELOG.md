@@ -1,3 +1,7 @@
+## 0.5.417 (build 471)
+
+Control recognizes the private server 7.0.72 web assets for the Duo Sessions layout fix.
+
 ## 0.5.416 (build 470)
 
 Attach Mac files to session messages and forks. COS Messages and replies now label the file picker “Attach files”. Pairs with server 7.0.71.
