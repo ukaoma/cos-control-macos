@@ -1,8 +1,15 @@
 {
-  "version": "0.5.418",
+  "version": "0.5.419",
   "whatsNew": {
-    "summary": "Keep typing in Sessions when you fold or unfold the Duo.",
+    "summary": "Queue a message in a working Codex thread with one tap.",
     "sections": [
+      {
+        "title": "0.5.419",
+        "items": [
+          "Queue a message in a working Codex thread with one tap.",
+          "On the Duo, a first-send confirmation for an idle open session takes the place of the reply box."
+        ]
+      },
       {
         "title": "0.5.418",
         "items": [

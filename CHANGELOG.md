@@ -1,3 +1,7 @@
+## 0.5.419 (build 473)
+
+- Queue a message in a working Codex thread with one tap. First-send confirmations stay in reach on the Duo.
+
 ## 0.5.418 (build 472)
 
 - Keep typing in Sessions when you fold or unfold the Duo.
