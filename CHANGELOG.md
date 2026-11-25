@@ -1,3 +1,7 @@
+## 0.5.421 (build 475)
+
+- Preview screenshots from Sources in Sessions. The unfolded Duo Home Screen app can use the status-bar area.
+
 ## 0.5.420 (build 474)
 
 - Open the pages cited in COS Messages from the reply or its Sources list on the web.
