@@ -1,3 +1,7 @@
+## 0.5.423 (build 477)
+
+- Jump to latest, Full screen, and Exit full screen are easier to tap in Messages on the Duo, including in long conversations.
+
 ## 0.5.422 (build 476)
 
 - Scroll Recent messages and the COS conversation independently on the unfolded Duo. In Sessions, edit or cancel a queued message, or steer the first one into a running Claude turn when available.
