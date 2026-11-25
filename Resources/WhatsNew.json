@@ -1,8 +1,14 @@
 {
-  "version": "0.5.419",
+  "version": "0.5.420",
   "whatsNew": {
-    "summary": "Queue a message in a working Codex thread with one tap.",
+    "summary": "Open the pages cited in COS Messages from the reply or its Sources list on the web.",
     "sections": [
+      {
+        "title": "0.5.420",
+        "items": [
+          "Open the pages cited in COS Messages from the reply or its Sources list on the web."
+        ]
+      },
       {
         "title": "0.5.419",
         "items": [

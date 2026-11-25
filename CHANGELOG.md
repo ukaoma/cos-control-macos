@@ -1,3 +1,7 @@
+## 0.5.420 (build 474)
+
+- Open the pages cited in COS Messages from the reply or its Sources list on the web.
+
 ## 0.5.419 (build 473)
 
 - Queue a message in a working Codex thread with one tap. First-send confirmations stay in reach on the Duo.
