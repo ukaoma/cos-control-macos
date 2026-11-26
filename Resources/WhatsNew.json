@@ -1,8 +1,15 @@
 {
-  "version": "0.5.426",
+  "version": "0.5.427",
   "whatsNew": {
-    "summary": "Keep the draft and conversation visible while typing on the Duo. Plus everything in 0.5.425, including Today session links and HTML handoffs.",
+    "summary": "Start a session directly from the Sessions tab on Mac and the web. Plus everything in 0.5.426, including the Duo keyboard fixes, queue controls, and source previews.",
     "sections": [
+      {
+        "title": "0.5.427",
+        "items": [
+          "Start a Claude or Codex session from Sessions. Choose an assistant, write the first message, and open the resulting thread.",
+          "Control recognizes the phone approval pages served by server 7.0.93."
+        ]
+      },
       {
         "title": "0.5.426",
         "items": [

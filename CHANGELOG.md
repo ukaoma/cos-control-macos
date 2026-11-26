@@ -1,3 +1,8 @@
+## 0.5.427 (build 481)
+
+- Start a Claude or Codex session from Sessions. Choose an assistant, write the first message, and open the resulting thread.
+- Control recognizes the phone approval pages served by server 7.0.93.
+
 ## 0.5.426 (build 480)
 
 - Control recognizes the phone approval pages served by server 7.0.92.
