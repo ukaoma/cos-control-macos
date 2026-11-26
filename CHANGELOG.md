@@ -1,3 +1,8 @@
+## 0.5.426 (build 480)
+
+- Control recognizes the phone approval pages served by server 7.0.92.
+- Sessions and Messages size the reply field for your current page scale and follow the visible area when the keyboard opens.
+
 ## 0.5.425 (build 479)
 
 - Open the running session or its HTML preview from the Today brief. When several sessions are active, choose one by name.
