@@ -14326,7 +14326,7 @@ final class COSControlHelper {
     }
 
     /// A live session's transcript turn plus its subagents. Subagent transcripts live in
-    /// `<project>/<session>/subagents/*.jsonl`, and only files written within
+    /// the session’s subagents folder as JSONL files, and only files written within
     /// `petUnfinishedMaxAge` are read. A parallel batch or a background agent writes there,
     /// not to the parent, so the parent alone would read idle through it.
     static func claudeSessionActivity(sessionId: String, projectsRoot: URL, now: Date = Date()) -> ClaudeSessionActivity? {
