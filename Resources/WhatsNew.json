@@ -1,7 +1,7 @@
 {
   "version": "0.5.425",
   "whatsNew": {
-    "summary": "Open active sessions from Today, spot queued follow-ups in Sessions, and open HTML previews from COS replies.",
+    "summary": "Open active sessions from Today, spot queued follow-ups in Sessions, and open HTML previews from COS replies. Plus everything in 0.5.424, including the draggable Messages divider.",
     "sections": [
       {
         "title": "0.5.425",
