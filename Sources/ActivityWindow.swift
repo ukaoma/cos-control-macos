@@ -520,6 +520,8 @@ struct ActivityWindow: View {
     @AppStorage(LiveTranscript.enabledKey) private var showLiveTranscript = true
     @State private var showingSettings = false
     @State private var sessionsPane: SessionsPane = .sessions
+    @State private var showsSessionStart = false
+    @State private var sessionStartReceiptID: String?
     private var showingSessionUsage: Bool { sessionsPane != .sessions }
     @State private var workSubview: ActivityWorkSubview = .tasks
     @State private var selectedTurnID: String?
@@ -2640,7 +2642,34 @@ struct ActivityWindow: View {
                 COSViewSwitch("Sessions view", selection: $sessionsPane,
                               options: [COSViewOption(.sessions, "Sessions"), COSViewOption(.usage, "Usage"), COSViewOption(.cost, "COS cost")])
                 Spacer()
+                if sessionsPane == .sessions {
+                    Button("Start a session") { showsSessionStart = true }
+                        .buttonStyle(COSQuietButtonStyle())
+                }
             }.padding(.horizontal, 22).padding(.vertical, 10)
+            .sheet(isPresented: $showsSessionStart) {
+                StartAgentSessionSheet(store: handoffStore) { id in
+                    sessionStartReceiptID = id
+                    Task { await model.loadClaudeSessions(force: true) }
+                }
+            }
+            if sessionsPane == .sessions, let id = sessionStartReceiptID,
+               let receipt = handoffStore.receipts.first(where: { $0.id == id }) {
+                HStack {
+                    if let native = receipt.sessionID,
+                       let session = model.claudeSessions.first(where: { ClaudeSession.sameSession($0.id, native) }) {
+                        Button("Open session") {
+                            selectedSessionID = session.id
+                            model.openClaudeSession(session)
+                        }
+                    } else {
+                        Text(receipt.status == "queued" ? "Session requested." : receipt.detail)
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Dismiss") { sessionStartReceiptID = nil }.buttonStyle(.plain)
+                }.padding(.horizontal, 22)
+            }
             if sessionsPane == .cost {
                 CosCostView(usage: model.sessionUsage)
             } else if showingSessionUsage {
@@ -6689,6 +6718,64 @@ struct ActivityCopyMenu: ViewModifier {
             content.contextMenu { Button(label) { ActivityAnswerCopy.copy(text) } }
         } else {
             content
+        }
+    }
+}
+
+private struct StartAgentSessionSheet: View {
+    @ObservedObject var store: WorkHandoffStore
+    let onStart: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var words = ""
+    @State private var picked = ""
+    @State private var loading = true
+    @State private var sending = false
+    @State private var error: String?
+    private var choices: [WorkModelChoice] {
+        store.models.filter { $0.available && ["claude", "codex"].contains($0.provider) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Start a session").font(.title2.bold())
+            Picker("Assistant", selection: $picked) {
+                ForEach(choices) { Text($0.title).tag($0.id) }
+            }
+            TextField("First message", text: $words, axis: .vertical)
+                .textFieldStyle(.roundedBorder).lineLimit(3...8)
+            if let error { Text(error).foregroundStyle(.secondary) }
+            else if loading { ProgressView().controlSize(.small) }
+            else if choices.isEmpty { Text("No Claude or Codex model is available on this Mac.") }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Start session") {
+                    guard !sending, let choice = choices.first(where: { $0.id == picked }) else { return }
+                    sending = true
+                    let id = UUID().uuidString.lowercased()
+                    let prompt = words.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let source = WorkSource(id: "session:" + id, title: String(prompt.prefix(70)),
+                                            revision: "1", project: "", context: "", standaloneSession: true)
+                    Task {
+                        await store.submit(source: source, mode: .newSession, session: nil, model: choice, prompt: prompt, intentID: id)
+                        sending = false
+                        if let row = store.receipts.first(where: { $0.id == id }) {
+                            if row.status == "refused" { error = row.detail; return }
+                            onStart(id)
+                            dismiss()
+                        } else { error = store.error ?? "Could not start the session. Try again." }
+                    }
+                }
+                .disabled(loading || store.busy || picked.isEmpty || words.utf16.count > WorkHandoffStore.draftLimit ||
+                          words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(22).frame(minWidth: 380, idealWidth: 440)
+        .disabled(sending).interactiveDismissDisabled(sending)
+        .task {
+            await store.refresh()
+            picked = choices.first(where: { $0.id == "opus" })?.id ?? choices.first?.id ?? ""
+            loading = false
         }
     }
 }
