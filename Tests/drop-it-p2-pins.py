@@ -88,9 +88,9 @@ meta = plistlib.loads(plist.encode())
 sections = whats["whatsNew"]["sections"]
 titles = [s["title"] for s in sections]
 p2 = [s for s in sections if s["title"] == "0.5.372"]
-need(meta.get("CFBundleShortVersionString") == "0.5.424" and meta.get("CFBundleVersion") == "478"
-     and whats.get("version") == "0.5.424" and titles[:25] == ["0.5.424", "0.5.423", "0.5.422", "0.5.421", "0.5.420", "0.5.419", "0.5.418", "0.5.417", "0.5.416", "0.5.415", "0.5.414", "0.5.413", "0.5.412", "0.5.411", "0.5.410", "0.5.409", "0.5.408", "0.5.407", "0.5.406", "0.5.405", "0.5.404", "0.5.403", "0.5.402", "0.5.401", "0.5.400"],
-     "[version] Info.plist and What's New identify 0.5.424 build 478, carrying the 0.5.396, 0.5.395 and 0.5.393 notes")
+need(meta.get("CFBundleShortVersionString") == "0.5.425" and meta.get("CFBundleVersion") == "479"
+     and whats.get("version") == "0.5.425" and titles[:26] == ["0.5.425", "0.5.424", "0.5.423", "0.5.422", "0.5.421", "0.5.420", "0.5.419", "0.5.418", "0.5.417", "0.5.416", "0.5.415", "0.5.414", "0.5.413", "0.5.412", "0.5.411", "0.5.410", "0.5.409", "0.5.408", "0.5.407", "0.5.406", "0.5.405", "0.5.404", "0.5.403", "0.5.402", "0.5.401", "0.5.400"],
+     "[version] Info.plist and What's New identify 0.5.425 build 479, carrying the 0.5.396, 0.5.395 and 0.5.393 notes")
 need(len(p2) == 1 and any("COS reaching out" in i for i in p2[0]["items"]),
      "[version] What's New retains one 0.5.372 section naming COS reaching out")
 releases = [tuple(map(int, title.split("."))) for title in titles if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", title)]

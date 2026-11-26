@@ -1,3 +1,9 @@
+## 0.5.425 (build 479)
+
+- Open the running session or its HTML preview from the Today brief. When several sessions are active, choose one by name.
+- Find queued follow-ups and your own sent messages more easily in Sessions.
+- Open an HTML page from its title and host in Messages.
+
 ## 0.5.424 (build 478)
 
 - In Messages, drag the center divider to give Recent messages or the conversation more room. Your split returns when you exit full screen.
