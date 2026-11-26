@@ -3,6 +3,7 @@
 - Open the running session or its HTML preview from the Today brief. When several sessions are active, choose one by name.
 - Find queued follow-ups and your own sent messages more easily in Sessions.
 - Open an HTML page from its title and host in Messages.
+- Control recognizes the phone approval pages served by server 7.0.91.
 
 ## 0.5.424 (build 478)
 
