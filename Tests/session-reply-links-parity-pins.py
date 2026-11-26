@@ -98,7 +98,7 @@ RULES = [
     (link_tokens, "inert regions", "/^( {0,3})(`{3,}|~{3,})/.exec(text.slice(i, i + 80))"),
     (link_tokens, "inert regions", "if (m) { if (!fence) fence = m[2]; else if (m[2][0] === fence[0] && m[2].length >= fence.length) fence = ''"),
     (link_tokens, "inert regions", "if (text[i] === '\\\\') { i++; continue }"),
-    (link_tokens, "inert regions", "if (!inline) inline = n; else if (inline === n) inline = 0; i += n - 1; continue"),
+    (link_tokens, "inert regions", "if (!inline) { inline = n; inlineStart = i }"),
     (link_tokens, "inert regions", "if (text.startsWith('<!--', i)) { const end = text.indexOf('-->', i + 4); if (end < 0) break; i = end + 2; continue }"),
     (link_tokens, "link token", "if (text[i] !== '[' || text[i - 1] === '!') continue"),
     (link_tokens, "link token", "if (close < 0 || close - i > 250 || text[close + 1] !== '(') continue"),
@@ -141,7 +141,8 @@ for src, behaviour, rule in RULES:
 
 # Every function the port copies, whole: any edit there (a new rule, a moved bound) fails here until it is re-ported.
 FINGERPRINTS = {
-    (links, "export function linkTokens("): "9dfc9bb5cb057d50",
+    (links, "export function linkTokens("): "8e12032ec2aba009",
+    (links, "function visualFileToken("): "e2b08456a93a6921",
     (links, "export function isLocalTarget("): "e4799381d96f007b",
     (links, "export function splitLineAnchor("): "b5b8d89470ad704e",
     (links, "export function baseName("): "6cd8b8494e0e1559",

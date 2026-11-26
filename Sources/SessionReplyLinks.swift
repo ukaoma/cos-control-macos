@@ -169,6 +169,18 @@ enum SessionReplyLinks {
         linkCardWords(token.label, cardName(token.target), token.target)
     }
 
+    /// A local visual handoff on a line of its own or inside a single backtick pair.
+    /// This only chooses display words; the server still resolves files and enforces access.
+    private static let visualPath = try! NSRegularExpression(pattern:
+        #"^(?=(?:/(?!/)|~/|\.\.?/|[\p{L}\p{N}_.-]+/))(?!.*(?: /| --?\S))[\p{L}\p{M}\p{N} _~./()+-]*\.(?i:html?|png|jpe?g|webp|hei[cf]|avif|pdf)\z"#)
+    private static func visualFileToken(_ target: ArraySlice<UInt16>, start: Int, end: Int) -> Token? {
+        guard target.count <= targetMax, target.contains(0x2E), target.contains(slash) else { return nil }
+        let path = String(decoding: target, as: UTF16.self)
+        guard visualPath.firstMatch(in: path, range: NSRange(location: 0, length: target.count)) != nil else { return nil }
+        let units = Array(target)
+        return Token(start: start, end: end, label: baseName(units), target: units)
+    }
+
     /// `[label](target)` tokens, never `![..](..)`. A port of linkTokens: inert inside fences, inline code, indented blocks
     /// and comments; the label has no brackets or newline; the target is angle-wrapped (one line) or balanced parentheses
     /// on one line; a trailing ` "title"` is dropped.
@@ -177,7 +189,8 @@ enum SessionReplyLinks {
         let n = text.count
         var out: [Token] = []
         var fence: [UInt16] = []
-        var inline = 0
+        var inline = 0, inlineStart = 0
+        var nextLine = NextIndex(text, [nl])
         var nextClose = NextIndex(text, [closeBracket])
         var nextGT = NextIndex(text, [gt])
         var i = 0
@@ -193,13 +206,34 @@ enum SessionReplyLinks {
                     guard let e = indexOf(text, [nl], from: i) else { break }
                     i = e; continue
                 }
+                if fence.isEmpty, inline == 0 {
+                    let end = nextLine(i) ?? n
+                    if end - i <= 4100 {
+                        var last = end
+                        while last > i, isJSSpace(text[last - 1]) { last -= 1 }
+                        let line = String(decoding: text[i..<last], as: UTF16.self)
+                        let prefix = line.range(of: #"^ {0,3}(?:[-*+] |[0-9]+\. )?"#, options: .regularExpression)
+                        let start = i + (prefix.map { line[$0].utf16.count } ?? 0)
+                        if let token = visualFileToken(text[start..<last], start: start, end: last) {
+                            out.append(token); i = end; continue
+                        }
+                    }
+                }
             }
             if !fence.isEmpty { continue }
             if text[i] == backslash { i += 1; continue }
             if text[i] == backtick {
                 var r = 1
                 while i + r < n && text[i + r] == backtick { r += 1 }
-                if inline == 0 { inline = r } else if inline == r { inline = 0 }
+                if inline == 0 {
+                    inline = r; inlineStart = i
+                } else if inline == r {
+                    if r == 1, i - inlineStart <= targetMax + 1,
+                       let token = visualFileToken(text[(inlineStart + 1)..<i], start: inlineStart, end: i + 1) {
+                        out.append(token)
+                    }
+                    inline = 0
+                }
                 i += r - 1; continue
             }
             if inline != 0 { continue }
@@ -564,7 +598,7 @@ enum SessionReplyLinks {
     static func mayHaveToken(_ text: String) -> Bool {
         var previous: UInt16 = 0
         for u in text.utf16 {
-            if previous == closeBracket && u == openParen { return true }
+            if u == slash || (previous == closeBracket && u == openParen) { return true }
             previous = u
         }
         return false

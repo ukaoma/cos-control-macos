@@ -28,6 +28,10 @@ def swift_literal(name):
 MILES = swift_literal("MILES")
 CASES = [
     MILES,
+    "Design:\n- ~/work/Duo Layout.html",
+    "See `output/preview.png` today.",
+    "https://example.com/design.html",
+    "1. views/日本語.pdf",
     "See [plan](docs/plan.md) now.",
     "Saved to [notes](~/Desktop/notes.txt).",
     "[report](file:///Users/x/My%20Report.pdf)",

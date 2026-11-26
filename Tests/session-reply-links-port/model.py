@@ -1,5 +1,8 @@
 """0.5.380: a line-for-line Python transliteration of Sources/SessionReplyLinks.swift, on UTF-16 unit lists (JavaScript strings
 are UTF-16). Keep it in step with the Swift; harness.py compares it with the server."""
+import re
+import unicodedata
+
 NL, CR, TAB, SPACE = 0x0A, 0x0D, 0x09, 0x20
 BANG, QUOTE, HASH, PERCENT, APOS = 0x21, 0x22, 0x23, 0x25, 0x27
 OPENP, CLOSEP, DASH, SLASH, COLON = 0x28, 0x29, 0x2D, 0x2F, 0x3A
@@ -72,7 +75,7 @@ def hexv(u):
 def may_have_token(t):
     prev = 0
     for u in t:
-        if prev == CLOSEB and u == OPENP:
+        if u == SLASH or (prev == CLOSEB and u == OPENP):
             return True
         prev = u
     return False
@@ -135,11 +138,20 @@ def untitled(t):
 
 
 
+def visual_file_token(target, start, end):
+    path = from16(target)
+    if len(target) > TARGET_MAX or not re.search(r"\.(?:html?|png|jpe?g|webp|hei[cf]|avif|pdf)\Z", path, re.I): return None
+    segment, slash, _ = path.partition("/")
+    if not slash or path.startswith("//") or not (segment in ("", "~", ".", "..") or all(unicodedata.category(c)[0] in "LN" or c in "_.-" for c in segment)): return None
+    if any(unicodedata.category(c)[0] not in "LMN" and c not in " _~./()+-" for c in path) or re.search(r" /| --?\S", path): return None
+    return (start, end, base_name(target), target)
+
+
 def link_tokens(raw):
     text = raw[:SCAN]
     n = len(text)
     out = []
-    fence, inline = [], 0
+    fence, inline, inline_start = [], 0, 0
     next_close = NextIndex(text, [CLOSEB])
     next_gt = NextIndex(text, [GT])
     i = 0
@@ -157,13 +169,27 @@ def link_tokens(raw):
                     e = index_of(text, [NL], i)
                     if e is None: break
                     i = e; continue
+                if not fence and not inline:
+                    e = index_of(text, [NL], i)
+                    end = n if e is None else e
+                    last = end
+                    if end - i <= 4100:
+                        while last > i and is_js_space(text[last-1]): last -= 1
+                        line = from16(text[i:last])
+                        prefix = re.match(r"^ {0,3}(?:[-*+] |[0-9]+\. )?", line).end()
+                        token = visual_file_token(text[i+prefix:last], i+prefix, last)
+                        if token: out.append(token); i = end; continue
             if fence: continue
             if text[i] == BACKSLASH: i += 1; continue
             if text[i] == BACKTICK:
                 r = 1
                 while i + r < n and text[i + r] == BACKTICK: r += 1
-                if inline == 0: inline = r
-                elif inline == r: inline = 0
+                if inline == 0: inline, inline_start = r, i
+                elif inline == r:
+                    if r == 1 and i-inline_start <= TARGET_MAX+1:
+                        token = visual_file_token(text[inline_start+1:i], inline_start, i+1)
+                        if token: out.append(token)
+                    inline = 0
                 i += r - 1; continue
             if inline != 0: continue
             if starts_with(text, COMMENT_OPEN, i):

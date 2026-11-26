@@ -44,6 +44,10 @@ let cases: [(String, String)] = [
     ("Shot:\n\n![s](shot.png)", "Shot:"),
     ("1. ![a](a.png)\n2. [b](b.md)", "2. b"),
     ("[b:](a/b::12) and [](docs/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.md:3)", "b: and nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn:3"),
+    ("Design:\n- ~/work/Duo Layout.html", "Design:\n- Duo Layout.html"),
+    ("See `output/preview.png` today.", "See preview.png today."),
+    ("1. views/日本語.pdf", "1. 日本語.pdf"),
+    ("https://example.com/design.html", "https://example.com/design.html"),
     // CASES END
 ]
 
