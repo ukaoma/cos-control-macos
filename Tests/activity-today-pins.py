@@ -275,6 +275,11 @@ need("calendarToday = TodayHome.CalendarToday(response.details[\"calendarToday\"
      and "nextEvent = nil; calendarToday = nil" in today, "[next up] the store keeps the list, and a failed tick clears it")
 need(in_order(body(today, "    func todayHomeView(", "\n    func todaySummaryShown("), "todaySummaryLine(frame, now: now)", "todayAskAboutField(frame)"),
      "[ask about] the field sits under the summary line")
+action = body(today, "    @ViewBuilder func todayBriefAction(", "\n    func todaySummaryLine(")
+need(in_order(action, "frame.counts.sessionsKnown", "todaySummaryShown(frame) != nil", "filter(TodayHome.isWorking)",
+              "working.count == 1", "session.discussionSummary", 'Link("Open HTML preview"', "todayOpen(.inSessions(session.id))",
+              "working.count > 1", 'Menu("View active sessions")', "ForEach(working)"),
+     "[brief action] the live session count chooses the HTML preview, session detail or active-session picker")
 ask_fn = body(today, "    func todayAskAboutField(", "\n    func todaySendAskAbout(")
 need("TodayAskAbout.available(summaryShown: todaySummaryShown(frame) != nil, reachable: frame.reachable," in ask_fn
      and "chatAvailable: model.status.dropIt.available, workRunsOn: TodayHome.workRunsOn(.standard)" in ask_fn

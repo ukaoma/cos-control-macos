@@ -515,6 +515,26 @@ extension COSMarkdownParser {
         return out
     }
 
+    /// Promote the first linked HTML page in prose. Markdown resolves bare URLs and labels
+    /// alike. Code examples and images keep their original rendering.
+    static func htmlPreview(in text: String) -> (url: URL, title: String)? {
+        guard text.localizedCaseInsensitiveContains(".htm"),
+              let parsed = try? AttributedString(markdown: text) else { return nil }
+        for run in parsed.runs {
+            guard let url = run.link, opensAsWebLink(url), url.user == nil, url.password == nil,
+                  ["html", "htm"].contains(url.pathExtension.lowercased()),
+                  run.imageURL == nil, run.inlinePresentationIntent?.contains(.code) != true,
+                  run.presentationIntent?.components.contains(where: {
+                      if case .codeBlock = $0.kind { return true }
+                      return false
+                  }) != true else { continue }
+            let label = String(parsed[run.range].characters)
+            let isRawURL = label.lowercased().hasPrefix("http://") || label.lowercased().hasPrefix("https://")
+            return (url, label.isEmpty || isRawURL ? url.lastPathComponent : label)
+        }
+        return nil
+    }
+
     /// The one link policy: a web page, or nothing.
     static func opensAsWebLink(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }

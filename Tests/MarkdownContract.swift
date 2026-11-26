@@ -24,6 +24,7 @@ struct MarkdownContract {
         edges()
         messageAnswer()
         webLinksOnly()
+        htmlPreviews()
         controlRoutes()
         streaming()
         cacheEviction()
@@ -35,6 +36,19 @@ struct MarkdownContract {
         } else {
             for f in failures { FileHandle.standardError.write(("MarkdownContract: " + f + "\n").data(using: .utf8)!) }
             exit(1)
+        }
+    }
+
+    static func htmlPreviews() {
+        let url = "https://studio.example.ts.net:9443/build/Report.HTML?rev=12#mobile"
+        let marked = COSMarkdownParser.htmlPreview(in: "See [design brief](\(url)) then https://other.example/second.htm")
+        expect(marked?.title == "design brief" && marked?.url.absoluteString == url, "first labeled HTML preview retains its destination")
+        let bare = COSMarkdownParser.htmlPreview(in: "Direct preview: \(url).")
+        expect(bare?.title == "Report.HTML" && bare?.url.absoluteString == url, "bare tailnet link keeps its port, query and fragment")
+        for example in ["`\(url)`", "```swift\n\(url)\n```", "![thumbnail](\(url))",
+                        "[local](file:///tmp/build.html)", "https://user:secret@example.com/build.html",
+                        "https://example.com/notes.pdf?file=foo.html"] {
+            expect(COSMarkdownParser.htmlPreview(in: example) == nil, "skip sample, image, or non-preview destination")
         }
     }
 

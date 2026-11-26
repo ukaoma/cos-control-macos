@@ -7,6 +7,32 @@ import SwiftUI
 // JetBrains Mono for labels and speaker names, the raised card for tables and
 // disclosures.
 
+/// An explicit click opens the reply's original URL in the Mac's browser.
+struct COSHTMLPreviewCard: View {
+    let text: String
+
+    var body: some View {
+        if let preview = COSMarkdownParser.htmlPreview(in: text) {
+            Link(destination: preview.url) {
+                HStack(spacing: 9) {
+                    Image(systemName: "doc.richtext").accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: preview.title).font(COSType.body(13, weight: .semibold)).lineLimit(2)
+                        Text("HTML preview · \(preview.url.host ?? "")").font(COSType.body(11)).foregroundStyle(.secondary)
+                    }
+                    Image(systemName: "arrow.up.right").font(.caption).accessibilityHidden(true)
+                }
+                .padding(9)
+                .background(COSPalette.card, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(COSPalette.line))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(preview.url.absoluteString)
+        }
+    }
+}
+
 // MARK: - Inline text
 
 enum COSMarkdownInline {

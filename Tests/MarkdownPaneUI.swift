@@ -244,6 +244,12 @@ struct MarkdownPaneUIContract {
     static func messages(output: URL) throws {
         let size = NSSize(width: 760, height: 1180)
         for dark in [false, true] {
+            let artifact = ActivityMessageCard(label: "COS", text: "Ready for review. [Duo layout](https://studio.example.ts.net/duo.html)",
+                                               tint: COSPalette.green, markdownID: "test:artifact", side: .cos)
+            let reader = artifact.padding().frame(width: 480, height: 160, alignment: .topLeading)
+                .background(COSPalette.panel)
+            _ = try render(reader, size: NSSize(width: 480, height: 160), name: "message-html-artifact",
+                           output: output, dark: dark, fills: false)
             let (_, before) = try render(messageDetail(text: message356, markdown: false), size: size, name: "message-356-before", output: output, dark: dark)
             let raw = strings(before).joined(separator: "\n")
             precondition(raw.contains("**Take Varesa.**") && raw.contains("](https://allthings.how"), "[message 356] the before shot is the raw text (the check below can fail)")

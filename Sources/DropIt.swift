@@ -899,13 +899,14 @@ extension DropIt {
         var line: String
         var outcome: String?
         var reference: [String: JSONValue]
+        var previewsOff = false
     }
     static func threadEntry(_ value: JSONValue) -> ThreadEntry? {
         guard let o = value.object, let id = o["id"]?.string, let at = date(o["at"]), let kind = o["kind"]?.string else { return nil }
         return ThreadEntry(id: id, at: at, kind: kind, question: o["question"]?.string ?? "", answer: o["answer"]?.string ?? "",
                            full: o["full"]?.bool == true, status: o["status"]?.string ?? "completed", number: o["messageNo"]?.int,
                            clientJobId: o["clientJobId"]?.string, generation: o["generation"]?.int, line: o["line"]?.string ?? "",
-                           outcome: o["outcome"]?.string, reference: o["ref"]?.object ?? [:])
+                           outcome: o["outcome"]?.string, reference: o["ref"]?.object ?? [:], previewsOff: o["previewsOff"]?.bool == true)
     }
 
     // MARK: The COS thread (0.5.374, server 6.99.16)

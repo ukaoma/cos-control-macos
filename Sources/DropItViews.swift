@@ -659,6 +659,9 @@ struct DropItThread: View {
                             if !answer.isEmpty {
                                 COSMarkdownView(text: LensAnswerStructure.structure(answer)).font(COSType.body(13.5)).textSelection(.enabled)
                                     .environment(\.cosMarkdownRouting, answerRouting)
+                                if entry.status == "completed", entry.full, !entry.previewsOff {
+                                    COSHTMLPreviewCard(text: answer)
+                                }
                             } else {
                                 Text(entry.status == "running" ? "COS is answering." : entry.status == "completed" ? "This answer was not kept." : "This ask did not finish.")
                                     .font(COSType.body(13)).foregroundStyle(TodayInk.sub)
@@ -741,6 +744,9 @@ struct DropItThread: View {
                             } else if let answer = ask.answer, !answer.isEmpty {
                                 COSMarkdownView(text: LensAnswerStructure.structure(answer)).font(COSType.body(13.5)).foregroundStyle(TodayInk.ink).textSelection(.enabled)
                                     .environment(\.cosMarkdownRouting, answerRouting)
+                                if ["completed", "delivered", "reviewed"].contains(ask.status) {
+                                    COSHTMLPreviewCard(text: answer)
+                                }
                             } else {
                                 Text(DropIt.askWaiting).font(COSType.body(13)).foregroundStyle(TodayInk.sub)
                             }

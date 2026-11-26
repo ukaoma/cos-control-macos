@@ -5360,7 +5360,7 @@ activity_src = (root / "Sources/ActivityWindow.swift").read_text()
 need('Button("Cancel") { model.cancelChatQueuedTurn(turn) }' in activity_src and "if turn.cancellable {" in activity_src
      and "model.queuedTurnText(turn)" in activity_src,
      "the pane lists the queue without Cancel, or draws the preview instead of the text")
-need("1 follow-up queued. It sends when this session is available." in activity_src
+need("1 queued follow-up" in activity_src
      and "if let reason = turn.waitingDetail {" in activity_src,
      "the pane lost its availability-aware queued line or recorded hold reason")
 # ---- Queued turns: expand and edit (0.5.236) --------------------------
@@ -7557,7 +7557,7 @@ for reason in ('case "http_404"', 'case "http_503"', 'case "stream_lost"'):
 composer = body(window, "struct SessionChatComposer: View")
 if "The reply lands in the transcript; the open desk tab will not show it until you resume." not in composer:
     fail("the composer names the fork mode when another app holds the session")
-if "1 follow-up queued. It sends when this session is available." not in composer:
+if "1 queued follow-up" not in composer:
     fail("the composer shows the queued follow-ups")
 banner = body(window, "@ViewBuilder private var sessionHooksBanner: some View")
 if 'state == "missing" || state == "drift" || state == "script_outdated" || state == "route_absent"' not in banner:

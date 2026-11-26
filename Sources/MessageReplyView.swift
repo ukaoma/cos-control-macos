@@ -126,6 +126,9 @@ struct MessageReplyBlock: View {
                         .font(COSType.body(13))
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
+                    if ["completed", "delivered", "reviewed"].contains(reply.status) {
+                        COSHTMLPreviewCard(text: answer)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -6596,7 +6596,7 @@ struct ActivityMessageCard: View {
     private var cosSide: some View {
         HStack(alignment: .top, spacing: 10) {
             DropItAvatar(size: 30).accessibilityHidden(true)
-            Group {
+            VStack(alignment: .leading, spacing: 8) {
                 if text.isEmpty {
                     Text("(empty)").font(.system(size: 13)).foregroundStyle(.secondary)
                 } else if let markdownID {
@@ -6605,6 +6605,7 @@ struct ActivityMessageCard: View {
                 } else {
                     Text(highlighted(text, query: highlight)).font(.system(size: 13)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
+                COSHTMLPreviewCard(text: text)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -7178,6 +7179,10 @@ private struct SessionTurnBubble: ViewModifier {
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .background(ActivityMessageCard.sentShape.fill(DropInk.youBg))
                 .overlay(ActivityMessageCard.sentShape.stroke(DropInk.youEdgeReader, lineWidth: 1))
+                .overlay(alignment: .trailing) {
+                    Capsule().fill(DropInk.youEdgeReader).frame(width: 2).padding(.vertical, 7)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
                 .frame(maxWidth: 560, alignment: .trailing)
                 .padding(.leading, 28)
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -7630,11 +7635,12 @@ struct SessionChatComposer: View {
             let waiting = queue.filter(\.isWaiting).count
             if !queue.isEmpty || (model.openClaudeRow?.queuedTurns ?? 0) > 0 {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(waiting == 1 ? "1 follow-up queued. It sends when this session is available."
-                         : waiting > 1 ? "\(waiting) follow-ups queued. They send in order when this session is available."
+                    Text(waiting == 1 ? "1 queued follow-up"
+                         : waiting > 1 ? "\(waiting) queued follow-ups"
                          : "Queue")
                         .font(.system(size: 10.5))
                         .foregroundStyle(COSPalette.accent)
+                        .help("Queued follow-ups send in order when this session is available.")
                     ForEach(queue) { turn in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text(turn.stateLine)
@@ -7678,6 +7684,11 @@ struct SessionChatComposer: View {
                             .font(.system(size: 10.5))
                             .foregroundStyle(.secondary)
                     }
+                }
+                .padding(.leading, 9)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(COSPalette.accent).frame(width: 3)
+                        .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
         }
@@ -9771,6 +9782,7 @@ extension ActivityWindow {
                                           ? TodayStory.sessionPoints(todaySessions()) : [],
                                       pointFont: COSType.body(wide ? 17 : 15), accent: TodayInk.accent,
                                       resetKey: ActivityHome.dayKey(now) + "|" + String(today.refresh.doneAt?.timeIntervalSince1970 ?? 0))
+                    todayBriefAction(frame)
                     todaySummaryLine(frame, now: now)
                     todayAskAboutField(frame)
                 }
@@ -9810,6 +9822,28 @@ extension ActivityWindow {
         guard frame.reachable else { return nil }
         // T1: a session read in flight or failed no longer drops the summary, its Updated line and the Ask box (TodaySummaryHold).
         return TodaySummaryHold.shown(today.summary.reply, now: Date())
+    }
+
+    @ViewBuilder func todayBriefAction(_ frame: TodayHome.Frame) -> some View {
+        if frame.counts.sessionsKnown, todaySummaryShown(frame) != nil {
+            let working = todaySessions().filter(TodayHome.isWorking)
+            if working.count == 1, let session = working.first {
+                if let preview = COSMarkdownParser.htmlPreview(in: session.discussionSummary) {
+                    Link("Open HTML preview", destination: preview.url).buttonStyle(TodayLinkStyle(size: 13))
+                } else {
+                    Button("Open \(session.title)") { todayOpen(.inSessions(session.id)) }
+                        .buttonStyle(TodayLinkStyle(size: 13))
+                }
+            } else if working.count > 1 {
+                Menu("View active sessions") {
+                    ForEach(working) { session in
+                        Button(session.title) { todayOpen(.inSessions(session.id)) }
+                    }
+                }
+                .menuStyle(.borderlessButton).fixedSize()
+                .font(COSType.body(13)).foregroundStyle(TodayInk.accent)
+            }
+        }
     }
 
     /// Under the headline: "Updated N min ago." when a summary shows, then Refresh and its note (Updating, the 30 s
