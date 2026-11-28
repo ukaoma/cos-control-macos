@@ -1,8 +1,14 @@
 {
-  "version": "0.5.428",
+  "version": "0.5.429",
   "whatsNew": {
-    "summary": "Usage records the API-equivalent cost of new GPT-6.2 Astra and Sol sessions, including cached input and long prompts. Plus everything in 0.5.427, including starting a session from the Sessions tab.",
+    "summary": "Control recognizes the phone approval pages served by server 7.0.107. Plus everything in 0.5.428, including Astra and Sol usage costs.",
     "sections": [
+      {
+        "title": "0.5.429",
+        "items": [
+          "Control recognizes the phone approval pages served by server 7.0.107."
+        ]
+      },
       {
         "title": "0.5.428",
         "items": [

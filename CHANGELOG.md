@@ -1,3 +1,7 @@
+## 0.5.429 (build 483)
+
+- Control recognizes the phone approval pages served by server 7.0.107.
+
 ## 0.5.428 (build 482)
 
 - Usage records the API-equivalent cost of new GPT-6.2 Astra and Sol sessions, including cached input and long prompts.
