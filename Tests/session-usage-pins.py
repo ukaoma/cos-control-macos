@@ -75,7 +75,7 @@ PINS = [
     ("the panel's install and adopt still ask for latest, which the guard covers",
      lambda t: once(t[CONTROLLER], 'static let managedServerInstallVersion = "latest"'), CONTROLLER, 'managedServerInstallVersion = "latest"', 'managedServerInstallVersion = "6.94.2"'),
     ("a paused pass tells the collector it is paused",
-     lambda t: "cursorSyncFailed: cursorSyncFailed, readOnly: readOnly)" in t[HELPER], HELPER, "cursorSyncFailed: cursorSyncFailed, readOnly: readOnly)", "cursorSyncFailed: cursorSyncFailed)"),
+     lambda t: "cursorSyncFailed: cursorSyncFailed, readOnly: readOnly," in t[HELPER], HELPER, "cursorSyncFailed: cursorSyncFailed, readOnly: readOnly,", "cursorSyncFailed: cursorSyncFailed,"),
     ("the Cursor install command matches the provider screen",
      lambda t: once(t[CORE], INSTALL_COMMAND) and 'case .cursor: "curl https://cursor.com/install -fsS | bash"' in t[CONNECT],
      CORE, "curl https://cursor.com/install -fsS | bash", "curl https://example.invalid | bash"),

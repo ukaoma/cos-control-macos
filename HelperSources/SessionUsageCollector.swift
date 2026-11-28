@@ -716,7 +716,50 @@ final class SessionUsageCollector {
         Self.usageLog.error("usage_rollup index not built: \(String(describing: error), privacy: .public)")
         try? run("INSERT OR REPLACE INTO meta VALUES(?,?)", [Self.rollupFailedKey, String(now.timeIntervalSince1970)])
     }
-    func refresh(maxBytes: Int = 64*1024*1024, seconds: TimeInterval = 12, cursorEnabled: Bool = false, cursorSyncFailed: Bool = false, readOnly: Bool = false) throws -> SessionUsageReport {
+    private func usageBuckets(priceTable: UsagePriceTable?) throws -> [SessionUsageBucket] {
+        // Read the aggregates and missing prices from the same snapshot while imports can continue in WAL.
+        try Self.execute(db, "BEGIN DEFERRED")
+        do {
+            let rows = try query(Self.rollupSQL)
+            let buckets = try rows.map { row in
+                let bucket = SessionUsageBucket(day: row[0], provider: row[1], model: row[2],
+                    counts: SessionUsageCounts(input: Int64(row[3]) ?? 0, output: Int64(row[4]) ?? 0,
+                        cacheRead: Int64(row[5]) ?? 0, cacheWrite: Int64(row[6]) ?? 0),
+                    events: Int(row[7]) ?? 0, pricedEvents: Int(row[8]) ?? 0, estimatedUSD: Double(row[9]) ?? 0)
+                guard let priceTable else { return bucket }
+                return try priceTieredCodexHistory(bucket, table: priceTable)
+            }
+            try Self.execute(db, "COMMIT")
+            return buckets
+        } catch {
+            try? Self.execute(db, "ROLLBACK")
+            throw error
+        }
+    }
+
+    private func priceTieredCodexHistory(_ bucket: SessionUsageBucket, table: UsagePriceTable) throws -> SessionUsageBucket {
+        guard bucket.provider == "OpenAI", bucket.pricedEvents < bucket.events,
+              case .listed(let model) = table.resolve(provider: bucket.provider, model: bucket.model, day: bucket.day),
+              model.pricesCacheWrites == false, model.tiers?.isEmpty == false else { return bucket }
+        // A day can mix short and long requests. Price each previously unpriced record from its own token counts.
+        // Write retention is absent from these records. Keep those unpriced and leave all stored values intact.
+        let rows = try query("""
+            SELECT input, output, cache_read FROM events
+            WHERE day = ? AND provider = ? AND model = ? AND usd IS NULL AND cache_write = 0
+            """, [bucket.day, bucket.provider, bucket.model])
+        var result = bucket
+        for row in rows {
+            guard let input = Int64(row[0]), let output = Int64(row[1]), let cacheRead = Int64(row[2]),
+                  let usd = SessionUsagePricing.usd(model, counts: SessionUsageCounts(input: input, output: output, cacheRead: cacheRead))
+            else { continue }
+            result.estimatedUSD += usd
+            result.pricedEvents += 1
+        }
+        return result
+    }
+
+    func refresh(maxBytes: Int = 64*1024*1024, seconds: TimeInterval = 12, cursorEnabled: Bool = false,
+                 cursorSyncFailed: Bool = false, readOnly: Bool = false, priceTable: UsagePriceTable? = nil) throws -> SessionUsageReport {
         let fm = FileManager.default
         let roots = [("claude", home.appendingPathComponent(".claude/projects")), ("codex", home.appendingPathComponent(".codex/sessions")), ("codex", home.appendingPathComponent(".codex/archived_sessions"))]
         var files: [(String, URL, Int, Double)] = []; var unreadable = 0
@@ -842,13 +885,12 @@ final class SessionUsageCollector {
         if !readOnly {
             do { try ensureRollupIndex() } catch let failure as Failure where failure.busy { historyBusy = true } catch { rollupIndexFailed(error) }
         }
-        let rows = try query(Self.rollupSQL)
-        let buckets = rows.map { r in SessionUsageBucket(day:r[0],provider:r[1],model:r[2],counts:SessionUsageCounts(input:Int64(r[3]) ?? 0,output:Int64(r[4]) ?? 0,cacheRead:Int64(r[5]) ?? 0,cacheWrite:Int64(r[6]) ?? 0),events:Int(r[7]) ?? 0,pricedEvents:Int(r[8]) ?? 0,estimatedUSD:Double(r[9]) ?? 0) }
+        let buckets = try usageBuckets(priceTable: priceTable)
         let cursors = try query("SELECT state FROM files").compactMap { $0[0].data(using:.utf8) }.compactMap { try? JSONDecoder().decode(Cursor.self,from:$0) }
         // Only a file still on disk: a failed log that has since been deleted is no longer a gap to report.
         let present = Set(files.map { $0.1.path })
         unreadable += try query("SELECT path,state FROM files").filter { present.contains($0[0]) && Self.isCompressedLog(URL(fileURLWithPath: $0[0])) && $0[1].data(using: .utf8).flatMap { try? JSONDecoder().decode(Cursor.self, from: $0) }?.compressedEnd == "failed" }.count
-        return SessionUsageReport(buckets:buckets,updatedAt:iso.string(from:Date()),timeZone:zone.identifier,filesIndexed:cursors.count,pendingFiles:max(0,pending.count-completed),unreadableFiles:unreadable+cursors.reduce(0){$0+$1.oversizedRows},malformedRows:cursors.reduce(0){$0+$1.malformed},missingBaselineEvents:cursors.reduce(0){$0+$1.gaps},coverage:["Claude Code and Codex local session logs, including archived and compressed sessions and subagents."] + (decoderMissing ? ["Compressed Codex logs could not be read, because this Mac has no Node that can open them. They are counted as unreadable."] : []) + [cursorEnabled ? "Cursor usage comes from your Cursor account, using the sign-in its command line keeps in this Mac's Keychain. Only counts, dates, model names and each request's reported cost are stored." : "Cursor is counted only after you turn it on. Its token counts are kept on Cursor's servers.","Browser-only chats, other Macs and providers without token records are not included.","History starts at the earliest usage still present on this Mac. Deleted logs cannot be backfilled. Incomplete final lines wait for the next write; rows larger than 8 MiB are skipped and reported as coverage gaps.","Input, cache read, cache write and output are disjoint. Reasoning is included in output."],pricingVersion:SessionUsagePricing.version,cursorFeed:try cursorFeedStatus(enabled:cursorEnabled,syncFailed:cursorSyncFailed,readOnly:readOnly),historyBusy:historyBusy ? true : nil)
+        return SessionUsageReport(buckets:buckets,updatedAt:iso.string(from:Date()),timeZone:zone.identifier,filesIndexed:cursors.count,pendingFiles:max(0,pending.count-completed),unreadableFiles:unreadable+cursors.reduce(0){$0+$1.oversizedRows},malformedRows:cursors.reduce(0){$0+$1.malformed},missingBaselineEvents:cursors.reduce(0){$0+$1.gaps},coverage:["Claude Code and Codex local session logs, including archived and compressed sessions and subagents."] + (decoderMissing ? ["Compressed Codex logs could not be read, because this Mac has no Node that can open them. They are counted as unreadable."] : []) + [cursorEnabled ? "Cursor usage comes from your Cursor account, using the sign-in its command line keeps in this Mac's Keychain. Only counts, dates, model names and each request's reported cost are stored." : "Cursor is counted only after you turn it on. Its token counts are kept on Cursor's servers.","Browser-only chats, other Macs and providers without token records are not included.","History starts at the earliest usage still present on this Mac. Deleted logs cannot be backfilled. Incomplete final lines wait for the next write; rows larger than 8 MiB are skipped and reported as coverage gaps.","Input, cache read, cache write and output are disjoint. Reasoning is included in output."],pricingVersion:priceTable.map { $0.version + "-table" } ?? SessionUsagePricing.version,cursorFeed:try cursorFeedStatus(enabled:cursorEnabled,syncFailed:cursorSyncFailed,readOnly:readOnly),historyBusy:historyBusy ? true : nil)
     }
 }
 

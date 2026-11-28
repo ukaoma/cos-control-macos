@@ -17,6 +17,33 @@ import SQLite3
         try (a+a).write(to:file,atomically:true,encoding:.utf8)
         let db = home.appendingPathComponent("history.sqlite")
         let ledger = try SessionUsageCollector(home:home,database:db,timeZone:TimeZone(identifier:"America/Chicago")!)
+        let pricingDatabase = home.appendingPathComponent("legacy-usage.sqlite")
+        let pricingLedger = try SessionUsageCollector(home: home, database: pricingDatabase)
+        var sqlite: OpaquePointer?
+        check(sqlite3_open(pricingDatabase.path, &sqlite) == SQLITE_OK, "open existing usage for pricing fixture")
+        check(sqlite3_exec(sqlite, """
+            INSERT INTO events VALUES
+            ('short','2026-11-18','OpenAI','gpt-6.2-sol',72000,1000,200000,0,NULL,'old'),
+            ('long','2026-11-18','OpenAI','gpt-6.2-sol',72001,1000,200000,0,NULL,'old'),
+            ('stored','2026-11-18','OpenAI','gpt-6.2-sol',100000,1000,0,0,1.5,'old'),
+            ('write','2026-11-18','OpenAI','gpt-6.2-sol',72000,1000,200000,1,NULL,'old'),
+            ('astra','2026-11-18','OpenAI','gpt-6.2-astra',72001,1000,200000,0,NULL,'old'),
+            ('unknown','2026-11-18','OpenAI','codex-auto-review',72001,1000,200000,0,NULL,'old')
+            """, nil, nil, nil) == SQLITE_OK, "store short and long legacy Codex records")
+        sqlite3_close(sqlite)
+        let withoutPrices = try pricingLedger.refresh(maxBytes: 0, readOnly: true)
+        let withPrices = try pricingLedger.refresh(maxBytes: 0, readOnly: true, priceTable: SessionUsagePricing.bundled)
+        let oldSol = withoutPrices.buckets.first { $0.model == "gpt-6.2-sol" }!
+        let pricedSol = withPrices.buckets.first { $0.model == "gpt-6.2-sol" }!
+        let pricedAstra = withPrices.buckets.first { $0.model == "gpt-6.2-astra" }!
+        check(pricedSol.counts == oldSol.counts && pricedSol.events == 4, "report repricing preserves all token counts")
+        check(pricedSol.pricedEvents == 3 && abs(pricedSol.estimatedUSD - 2.017004) < 1e-9,
+            "report prices short and long Sol records individually without repricing stored values or imputing cache writes")
+        check(pricedAstra.pricedEvents == 1 && abs(pricedAstra.estimatedUSD - 1.372016) < 1e-9,
+            "report prices long Astra at its own published rates")
+        check(withPrices.buckets.first { $0.model == "codex-auto-review" }?.pricedEvents == 0, "unlisted reviewer stays unpriced")
+        let afterPricing = try pricingLedger.refresh(maxBytes: 0, readOnly: true)
+        check(afterPricing.buckets.first { $0.model == "gpt-6.2-sol" }?.pricedEvents == 1, "report does not rewrite stored prices")
         let first = try ledger.refresh()
         check(first.buckets.count == 1,"one bucket")
         check(first.buckets[0].day == "2026-09-30","local month boundary")

@@ -1,3 +1,7 @@
+## 0.5.428 (build 482)
+
+- Usage records the API-equivalent cost of new GPT-6.2 Astra and Sol sessions, including cached input and long prompts.
+
 ## 0.5.427 (build 481)
 
 - Start a Claude or Codex session from Sessions. Choose an assistant, write the first message, and open the resulting thread.

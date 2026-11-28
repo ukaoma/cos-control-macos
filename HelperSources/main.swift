@@ -488,7 +488,10 @@ final class COSControlHelper {
             }
             // Control waits 45 seconds for this command, so a slow feed pass shortens the log import.
             let importSeconds = max(2, min(12, 40 - Date().timeIntervalSince(started)))
-            let report = try collector.refresh(maxBytes: readOnly ? 0 : 64*1024*1024, seconds: importSeconds, cursorEnabled: cursorEnabled, cursorSyncFailed: cursorSyncFailed, readOnly: readOnly)
+            let priceFile = home.appendingPathComponent("Library/Application Support/COS Control/usage/prices-fetched.json")
+            let report = try collector.refresh(maxBytes: readOnly ? 0 : 64*1024*1024, seconds: importSeconds,
+                cursorEnabled: cursorEnabled, cursorSyncFailed: cursorSyncFailed, readOnly: readOnly,
+                priceTable: UsagePriceFeed.activeTable(file: priceFile))
             let details = try JSONSerialization.jsonObject(with: JSONEncoder().encode(report)) as? [String: Any] ?? [:]
             emit(ok: true, message: "Local usage refreshed", details: details)
         case "cos-usage":

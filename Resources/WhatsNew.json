@@ -1,8 +1,14 @@
 {
-  "version": "0.5.427",
+  "version": "0.5.428",
   "whatsNew": {
-    "summary": "Start a session directly from the Sessions tab on Mac and the web. Plus everything in 0.5.426, including the Duo keyboard fixes, queue controls, and source previews.",
+    "summary": "Usage records the API-equivalent cost of new GPT-6.2 Astra and Sol sessions, including cached input and long prompts. Plus everything in 0.5.427, including starting a session from the Sessions tab.",
     "sections": [
+      {
+        "title": "0.5.428",
+        "items": [
+          "Usage records the API-equivalent cost of new GPT-6.2 Astra and Sol sessions, including cached input and long prompts."
+        ]
+      },
       {
         "title": "0.5.427",
         "items": [
