@@ -54,7 +54,12 @@ private actor WorkOrchestratorFixture {
             let full = try! NSRegularExpression(pattern: "^(claude|codex|cursor):[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$")
             func ok(_ id: Any?) -> Bool { (id as? String).map { full.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil } ?? false }
             let liveRows = (body["live"] as? [String: Any])?["rows"] as? [[String: Any]] ?? []
-            if failInput || !liveRows.allSatisfy({ ok($0["id"]) && ($0["title"] as? String ?? "").utf16.count <= 300 }) || !((body["links"] as? [[String: Any]]) ?? []).allSatisfy({ ok($0["sessionID"]) }) {
+            let validRows = liveRows.allSatisfy { row in
+                ok(row["id"]) && (row["title"] as? String ?? "").utf16.count <= 300
+            }
+            let links = body["links"] as? [[String: Any]] ?? []
+            let validLinks = links.allSatisfy { ok($0["sessionID"]) }
+            if failInput || !validRows || !validLinks {
                 throw HelperClientError.commandFailed("COS could not read the session list on this Mac (one session had an id COS cannot use). Server reason: invalid_snapshot, invalid_live_row (HTTP 400).")
             }
             out = ["protocolVersion": .number(1), "workID": .string("task:quilt:420a0114f1a9"), "now": .string("2026-10-20T21:29:00Z"), "rows": .array(rows), "leftOut": .array([]),
