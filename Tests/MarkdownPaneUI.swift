@@ -45,11 +45,18 @@ struct MarkdownPaneUIContract {
         return (window, host)
     }
 
-    /// Every NSTextField/NSTextView string under a view, for the raw-markdown assertion.
+    /// SwiftUI also exposes selectable text as accessible static text on newer AppKit.
+    static func renderedText(_ view: NSView) -> NSAttributedString? {
+        if let field = view as? NSTextField { return field.attributedStringValue }
+        if let text = view as? NSTextView { return text.textStorage }
+        guard view.accessibilityRole() == .staticText, let value = view.accessibilityValue() as? String else { return nil }
+        return view.accessibilityAttributedString(for: NSRange(location: 0, length: (value as NSString).length))
+            ?? NSAttributedString(string: value)
+    }
+
     static func strings(_ view: NSView) -> [String] {
         var out: [String] = []
-        if let field = view as? NSTextField { out.append(field.stringValue) }
-        if let text = view as? NSTextView { out.append(text.string) }
+        if let text = renderedText(view) { out.append(text.string) }
         for sub in view.subviews { out.append(contentsOf: strings(sub)) }
         return out
     }
@@ -187,8 +194,7 @@ struct MarkdownPaneUIContract {
     /// Where on the host each selectable text view sits, for the no-overflow assertion.
     static func textFrames(_ view: NSView, in host: NSView) -> [(String, NSRect)] {
         var out: [(String, NSRect)] = []
-        if let field = view as? NSTextField { out.append((field.stringValue, field.convert(field.bounds, to: host))) }
-        if let text = view as? NSTextView { out.append((text.string, text.convert(text.bounds, to: host))) }
+        if let text = renderedText(view) { out.append((text.string, view.convert(view.bounds, to: host))) }
         for sub in view.subviews { out.append(contentsOf: textFrames(sub, in: host)) }
         return out
     }
@@ -201,16 +207,14 @@ struct MarkdownPaneUIContract {
                 if let url = value as? URL { out.append(url.absoluteString) } else if let s = value as? String { out.append(s) }
             }
         }
-        if let field = view as? NSTextField { scan(field.attributedStringValue) }
-        if let text = view as? NSTextView, let storage = text.textStorage { scan(storage) }
+        if let text = renderedText(view) { scan(text) }
         for sub in view.subviews { out.append(contentsOf: drawnLinks(sub)) }
         return out
     }
 
     /// The drawn attributed string of the first text field or view whose text contains `needle`.
     static func drawnText(_ view: NSView, containing needle: String) -> NSAttributedString? {
-        if let field = view as? NSTextField, field.stringValue.contains(needle) { return field.attributedStringValue }
-        if let text = view as? NSTextView, text.string.contains(needle), let storage = text.textStorage { return storage }
+        if let text = renderedText(view), text.string.contains(needle) { return text }
         for sub in view.subviews { if let hit = drawnText(sub, containing: needle) { return hit } }
         return nil
     }
