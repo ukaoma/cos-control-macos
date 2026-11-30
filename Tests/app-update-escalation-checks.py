@@ -250,7 +250,9 @@ try:
     live = c.start("ignore", "live.log")
     c.state("recording", live.pid)
     swapper = c.swap_in_background()
-    deadline = time.time() + QUIT + 10
+    # 0.5.430: a wait budget, not a timing claim. QUIT + 10 s ran out under heavy load (load average near 30), so the swap
+    # gets the whole unknown-plus-linger window and 20 s of slack; the check still needs the give-up record to exist.
+    deadline = time.time() + max(QUIT + 10, UNKNOWN + LINGER + 20)
     while time.time() < deadline and c.record("last-failure.json") is None:
         time.sleep(0.05)
     check(c.record("last-failure.json") is not None, "linger installs", "the swap never recorded that it gave up")
