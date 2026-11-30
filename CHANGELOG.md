@@ -1,3 +1,8 @@
+## 0.5.430 (build 484)
+
+- Pairs with server 7.0.116. Control Web gets the compact reply box everywhere, actions on the folded Duo's side rail, photo thumbnails and a viewer, and counts that follow your theme.
+- Control recognizes the phone approval pages served by server 7.0.116, so new phones can sign up.
+
 ## 0.5.429 (build 483)
 
 - Control recognizes the phone approval pages served by server 7.0.107.

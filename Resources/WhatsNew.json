@@ -1,8 +1,15 @@
 {
-  "version": "0.5.429",
+  "version": "0.5.430",
   "whatsNew": {
-    "summary": "Control recognizes the phone approval pages served by server 7.0.107. Plus everything in 0.5.428, including Astra and Sol usage costs.",
+    "summary": "Pairs with server 7.0.116 and its new Control Web, and new phones can sign up on it. Plus everything in 0.5.429.",
     "sections": [
+      {
+        "title": "0.5.430",
+        "items": [
+          "Pairs with server 7.0.116. Control Web gets the compact reply box everywhere, actions on the folded Duo's side rail, photo thumbnails and a viewer, and counts that follow your theme.",
+          "Control recognizes the phone approval pages served by server 7.0.116, so new phones can sign up."
+        ]
+      },
       {
         "title": "0.5.429",
         "items": [
