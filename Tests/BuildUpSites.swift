@@ -246,11 +246,18 @@ import SwiftUI
                 m.openClaudeRow = ClaudeSession(.object(["id": .string("s1"), "provider": .string("claude"), "name": .string("Holiday promo landing page"),
                                                          "state": .string("recent"), "updatedAt": .string(iso(3)), "workspace": .string("MU-Chief-Staff")]))
                 if loaded {
-                    m.claudeSessionDetail = ClaudeSessionDetail(.object(["title": .string("Holiday promo landing page"), "turns": .array((0..<14).map { i in
-                        .object(["id": .string("t\(i)"), "role": .string(i % 2 == 0 ? "user" : "assistant"),
-                                 "text": .string(i % 2 == 0 ? "Can you tighten the hero copy?" : "Done. The hero now leads with the offer, and the second line names the deadline. "
-                                                 + "I kept the CTA as it was."), "timestamp": .string(iso(Double(30 - i)))])
-                    })]))
+                    // 0.5.430: the turns are built with explicit types; as one literal the type-checker timed out under load.
+                    let reply: String = "Done. The hero now leads with the offer, and the second line names the deadline. I kept the CTA as it was."
+                    var turns: [JSONValue] = []
+                    for i in 0..<14 {
+                        let user: Bool = i % 2 == 0
+                        let turn: [String: JSONValue] = ["id": .string("t\(i)"), "role": .string(user ? "user" : "assistant"),
+                                                         "text": .string(user ? "Can you tighten the hero copy?" : reply),
+                                                         "timestamp": .string(iso(Double(30 - i)))]
+                        turns.append(.object(turn))
+                    }
+                    let detail: [String: JSONValue] = ["title": .string("Holiday promo landing page"), "turns": .array(turns)]
+                    m.claudeSessionDetail = ClaudeSessionDetail(.object(detail))
                 } else { m.claudeSessionDetailLoading = true }
                 return AnyView(ClaudeSessionDetailPane(model: m).frame(width: column(size), height: size.height).frame(width: size.width, height: size.height, alignment: .topTrailing))
             }, alone: true))
