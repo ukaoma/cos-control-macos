@@ -1498,9 +1498,15 @@ import Foundation
     }
 
     static func askAboutChecks() {
-        let sessions: [TodayAskAbout.Row] = (0..<14).compactMap { i in TodayAskAbout.Row(
-            .object(["title": .string(i == 0 ? "Weatherford ```prep```" : "Session \(i)"), "provider": .string(i == 1 ? "codex" : "claude"),
-                     "state": .string(i == 0 ? "waiting" : "working"), "minutes": .number(i == 0 ? 0 : Double(i * 5))]))
+        let sessions: [TodayAskAbout.Row] = (0..<14).compactMap { index in
+            let title = index == 0 ? "Weatherford ```prep```" : "Session \(index)"
+            let fields: [String: JSONValue] = [
+                "title": .string(title),
+                "provider": .string(index == 1 ? "codex" : "claude"),
+                "state": .string(index == 0 ? "waiting" : "working"),
+                "minutes": .number(Double(index * 5))
+            ]
+            return TodayAskAbout.Row(.object(fields))
         }
         let at9 = at("2026-10-21 09:12")
         guard let prompt = TodayAskAbout.prompt(typed: "  review the transcript, then move to the next step \n", summary: "Weatherford prep still needs a go.",
