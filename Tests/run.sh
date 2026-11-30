@@ -1541,7 +1541,7 @@ def body(src, start, end):
     i = src.index(start); return src[i:src.index(end, i)]
 submit = body(store, "    func submit(source: WorkSource", "    /// The first line of a handoff's Progress timeline.")
 # 0.5.254: the card's file block goes between the text and the instruction (WorkCardFiles.compose), so the instruction stays last.
-assert "let sent = cosThread ? text : WorkCardFiles.compose(text: text, block: files.block, instruction: instruction)" in submit and '"query": sent' in submit and "Data(sent.utf8)" in submit, "ordinary Work sends keep text, files, then status instruction; shared COS sends only the question"
+assert "let sent = cosThread || source.standaloneSession ? text : WorkCardFiles.compose(text: text, block: files.block, instruction: instruction)" in submit and '"query": sent' in submit and "Data(sent.utf8)" in submit, "Work sends keep text, files and the status instruction; shared COS and standalone sessions keep the original prompt"
 assert "WorkCardFiles.compose(text: journalPrompt ?? text, block: files.block, instruction: instruction) : sent" in submit, "the receipt must keep what was sent (Continue resends it)"
 assert "text.utf16.count <= Self.draftLimit" in submit, "the draft limit leaves room for the instruction"
 target = body(progress, "nonisolated static func target(for kind:", "/// Forward only")
@@ -2548,7 +2548,7 @@ if /usr/bin/grep -q '\.sheet(' "$ROOT/Sources/Views.swift"; then
   echo 'COS Control: FAIL — a .sheet reappeared in Views.swift; MenuBarExtra panels must route overlays inline' >&2
   exit 1
 fi
-# Activity has its own persistent NSWindow. Its meeting-link and explicit Ask Work review sheets are safe there;
+# Activity has its own persistent NSWindow for the meeting-link, Ask Work review and Start session sheets;
 # keep sheets forbidden in the transient MenuBarExtra and reject unrelated new Activity sheets.
 python3 - "$ROOT" <<'ACTIVITY_SHEET'
 from pathlib import Path
@@ -2560,7 +2560,8 @@ assert 'NSHostingController(rootView: ActivityWindow.live(model: model))' in act
 assert 'let window = ActivityHostWindow(contentViewController: hostingController)' in activity
 assert 'final class ActivityHostWindow: NSWindow' in activity
 assert 'ActivityWindow(' not in views and 'ActivityWindow.live(' not in views
-assert activity.count('.sheet(') == 2
+assert activity.count('.sheet(') == 3
+assert '.sheet(isPresented: $showsSessionStart) {\n                StartAgentSessionSheet(store: handoffStore)' in activity
 assert '.sheet(item: $askWorkPlanRequest) { request in\n            AskWorkPlanSheet(model: model, handoff: handoffStore, request: request, onOpenWork: { id in\n                openHandoffWork(id)' in activity
 assert '.sheet(item: $meetingTaskLink) { meeting in\n            MeetingTaskLinkSheet(model: model, meeting: meeting, onOpenWork: openConnectedWork, initiallyCreating: meetingTaskCreate)' in activity
 print('PASS: the meeting-link and Ask Work review sheets belong to the persistent Activity window; the menu-bar panel remains sheet-free')

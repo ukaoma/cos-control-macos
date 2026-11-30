@@ -6738,11 +6738,12 @@ private struct StartAgentSessionSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Start a session").font(.title2.bold())
-            Picker("Assistant", selection: $picked) {
-                ForEach(choices) { Text($0.title).tag($0.id) }
-            }
+            COSDropdown("Assistant", selection: $picked,
+                        options: choices.map { COSDropdownOption($0.id, $0.title) })
             TextField("First message", text: $words, axis: .vertical)
-                .textFieldStyle(.roundedBorder).lineLimit(3...8)
+                .textFieldStyle(.plain)
+                .cosField()
+                .lineLimit(3...8)
             if let error { Text(error).foregroundStyle(.secondary) }
             else if loading { ProgressView().controlSize(.small) }
             else if choices.isEmpty { Text("No Claude or Codex model is available on this Mac.") }
@@ -9927,7 +9928,7 @@ extension ActivityWindow {
                         Button(session.title) { todayOpen(.inSessions(session.id)) }
                     }
                 }
-                .menuStyle(.borderlessButton).fixedSize()
+                .cosMenu().fixedSize()
                 .font(COSType.body(13)).foregroundStyle(TodayInk.accent)
             }
         }
