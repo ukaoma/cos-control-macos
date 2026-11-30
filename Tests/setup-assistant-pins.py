@@ -183,7 +183,9 @@ pin("case .command, .place, .settingsGroup: return row.group != .sessions" in or
 pin("listing.rows.first(where: { $0.group == .sessions && $0.selectable })" in on_return and ".found" not in on_return, "a title match keeps the move, and the hit group is never read by Return")
 # 0.5.371: Option-Return and the file row go through todayFileOrDrop, which files exactly as before (todaySubmitAsk) unless the server has
 # Drop it on, and then drops the words into the COS chat. Either way nothing runs.
-pin("submit: { words in todayFileOrDrop(words) }" in ext and "file: file" not in window
+# 0.5.430: "file: file" is read inside the command center only (ext). Across the whole window it also matched the Sessions
+# attachment chip, DropItFileChip(file: file, ...) from bfe5846b, which has nothing to do with Return, so the pin failed on unrelated code.
+pin("submit: { words in todayFileOrDrop(words) }" in ext and "file: file" not in ext
     and "guard model.status.dropIt.available else { todaySubmitAsk(words); return }" in window, "Return reaches today's own submit, which only files")
 pin(".onTapGesture { closeCommandCenter() }" in ext, "a click outside closes it")
 
