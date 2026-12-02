@@ -169,12 +169,21 @@ func blockMainThread(timeout: TimeInterval, until condition: @escaping @Sendable
             let micPath = try await micSpool.micPath(for: m1.micChunks![0], captureId: withMic.id)
             check(micPath.hasSuffix("/" + withMic.id + "/mic-000000.wav") && (try? Data(contentsOf: URL(fileURLWithPath: micPath))) == wav, "mic: canonical WAV beside the system chunks")
             await rejects("mic: a system path is not a mic path") { _ = try await micSpool.micPath(for: s1.chunks[0], captureId: withMic.id) }
-            check(try await MacRecordingSpool(root: micRoot).recoverable().map(\.id) == [withMic.id], "mic: listed for recovery")
-            check(await MacRecordingSpool(root: micRoot).recoveryWarnings().isEmpty, "mic: its journalled files are not audio outside the journal")
+            let micRecovery = MacRecordingSpool(root: micRoot)
+            check(try await micRecovery.recoverable().map(\.id) == [withMic.id], "mic: listed for recovery")
+            check(await micRecovery.recoveryWarnings().isEmpty, "mic: its journalled files are not audio outside the journal")
+            // The same folder with an unjournalled mic-looking file does warn (so the check above can fail).
+            try Data("x".utf8).write(to: micRoot.appendingPathComponent(withMic.id).appendingPathComponent("mic-000009.wav"))
+            _ = try await micRecovery.recoverable()
+            check(!(await micRecovery.recoveryWarnings()).isEmpty, "mic: an unjournalled file is still audio outside the journal")
+            try FileManager.default.removeItem(at: micRoot.appendingPathComponent(withMic.id).appendingPathComponent("mic-000009.wav"))
             _ = try await micSpool.acknowledge(withMic.id, index: 0)
             _ = try await micSpool.markStopped(withMic.id)
             await rejects("mic: stopped capture cannot append") { _ = try await micSpool.appendMic(.init(index: 1, pcm: pcm, endFrame: 32_000), captureId: withMic.id) }
-            await rejects("mic: saved needs every mic chunk acknowledged") { _ = try await micSpool.markSaved(withMic.id) }
+            do { _ = try await micSpool.markSaved(withMic.id); preconditionFailure("mic: saved needs every mic chunk acknowledged") }
+            catch { check(error.localizedDescription == "Recording still has pending audio.", "mic: saved needs every mic chunk acknowledged (said as pending audio)") }
+            var forgedSaved = try await micSpool.snapshot(withMic.id); forgedSaved.saved = true
+            await rejects("mic: a journal saved with mic chunks unacknowledged is invalid") { try await micSpool.write(forgedSaved) }
             await rejects("mic: acknowledgement is in order") { _ = try await micSpool.acknowledgeMic(withMic.id, index: 1) }
             let acked = try await micSpool.acknowledgeMic(withMic.id, index: 0)
             check(acked.micAcknowledged == 1 && acked.micDelivered, "mic: acknowledged")
