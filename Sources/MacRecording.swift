@@ -478,6 +478,12 @@ final class MacRecordingStore: ObservableObject {
         })
         do {
             try await engine.start()
+            // Stop may have run while the microphone opened: it found no engine to stop, so stop this one here.
+            guard phase == "recording", manifest?.captureId == id, micContinuation != nil else {
+                await engine.stop(); continuation.finish()
+                recordingLog.notice("microphone opened after Stop; closed")
+                return
+            }
             mic = engine
             recordingLog.notice("microphone track on echoCancel=\(engine.echoCancelled)")
         } catch {

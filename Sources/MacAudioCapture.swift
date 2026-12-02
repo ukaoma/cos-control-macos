@@ -279,6 +279,11 @@ final class MacMicCapture: @unchecked Sendable {
     private var stopped = false
     private var failed = false
     private var restarting = false
+    /// A device change rebuilds the tap; enabling voice processing can itself post a change, so changes within a second
+    /// of an open are ignored, and a microphone that keeps changing (more than `maximumRestarts`) ends the track.
+    private var openedAt = Date.distantPast
+    private var restarts = 0
+    static let maximumRestarts = 20
     private let anchor: Date
     private let echoCancel: Bool
     private let chunk: @Sendable (MacRecordingChunk) -> Bool
@@ -300,7 +305,13 @@ final class MacMicCapture: @unchecked Sendable {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async { [self] in
                 do {
-                    try openEngine()
+                    do { try openEngine(echo: echoCancel) }
+                    catch where echoCancel {
+                        // Some inputs refuse voice processing only at start: record without it rather than not at all.
+                        closeEngine()
+                        micLog.notice("voice processing start refused, opening without it")
+                        try openEngine(echo: false)
+                    }
                     let timer = DispatchSource.makeTimerSource(queue: queue)
                     timer.schedule(deadline: .now() + .milliseconds(200), repeating: .milliseconds(200))
                     timer.setEventHandler { [weak self] in self?.drain() }
@@ -310,10 +321,12 @@ final class MacMicCapture: @unchecked Sendable {
             }
         }
     }
-    private func openEngine() throws {
+    private func openEngine(echo: Bool) throws {
         engineLock.lock(); defer { engineLock.unlock() }
         let input = engine.inputNode
-        if echoCancel {
+        if !echo, input.isVoiceProcessingEnabled { try? input.setVoiceProcessingEnabled(false) }
+        echoCancelled = false
+        if echo {
             // Echo cancellation against what this Mac plays. Other apps' audio is not ducked (the call must stay audible).
             do {
                 try input.setVoiceProcessingEnabled(true)
@@ -341,6 +354,7 @@ final class MacMicCapture: @unchecked Sendable {
         }
         engine.prepare()
         try engine.start()
+        openedAt = Date()
     }
     private func closeEngine() {
         engineLock.lock(); defer { engineLock.unlock() }
@@ -351,11 +365,14 @@ final class MacMicCapture: @unchecked Sendable {
     }
     /// Headphones in or out mid-call: the same engine on the new default input, once per change.
     private func restart() {
-        guard !stopped, !failed, !restarting else { return }
+        guard !stopped, !failed, !restarting, Date().timeIntervalSince(openedAt) > 1 else { return }
+        restarts += 1
+        guard restarts <= Self.maximumRestarts else { fail("The microphone kept changing and was stopped."); return }
         restarting = true; defer { restarting = false }
         drain()
+        let echo = echoCancelled
         closeEngine()
-        do { try openEngine(); micLog.notice("input changed, track continues") }
+        do { try openEngine(echo: echo); micLog.notice("input changed, track continues") }
         catch { fail("The microphone changed and could not be reopened (\(error.localizedDescription)).") }
     }
     /// Once: the microphone ends here, what it heard so far is kept, and the recording goes on without it.
