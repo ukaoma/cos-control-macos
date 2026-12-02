@@ -172,6 +172,9 @@ enum SettingsHubCatalog {
 
     /// Rows the hub adds that the inventory does not list (it is the hub's own rollback).
     static let extras: [SettingsHubItem] = [
+        // 0.5.431: the Mac recording's microphone track (MacRecordingMic), default on. A hub row, not an inventory row.
+        .init("MIC-01", "Record my microphone", "Mac recordings keep your voice on its own track beside what the Mac plays. Off records the other participants only.", old: "", group: "meetings.recording",
+              advanced: false, mount: .group, keywords: ["microphone", "my voice", "mic", "mac recording"]),
         // PH plan P1 (2026-11-07): macOS Calendar through EventKit, for prep, Today and Drop it pings. Off until Connect is
         // tapped; nothing is picked after the grant (Sources/CalendarSource.swift). A hub row, not an inventory row.
         .init("CAL-01", "Calendars", "Read the calendars on this Mac (Exchange, iCloud, Google, subscribed) for prep, Today and pings. Stays on this Mac. You pick which count.", old: "", group: "general.home",
@@ -654,7 +657,7 @@ enum SettingsHubCatalog {
         // Glasses, phone and web
         "SG-02", "SG-11", "SG-12", "SG-13", "UT-29", "PK-01", "WB-01", "UT-10",
         // Meetings
-        "MT-01", "MT-03", "MT-04", "MA-01", "UT-16", "OUT-01",
+        "MT-01", "MT-03", "MT-04", "MIC-01", "MA-01", "UT-16", "OUT-01",
         // Dictation
         "DI-01", "DI-02", "DI-05", "DI-06", "DI-08", "TR-01", "DI-23", "DI-32",
         // Transcription and voice

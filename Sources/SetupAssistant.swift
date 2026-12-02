@@ -710,7 +710,7 @@ enum SetupAssistant {
               source: "cos-starter control/docs/index.html:1212 (Server setup fails); Sources/Views.swift:1823-1838 (Restart, Stop, Start); HelperSources/main.swift:4089 (Run Repair instead of forcing Start)",
               groups: [Terms.server, Terms.connect + Terms.fail + Terms.stuck], boosts: ["cos server", "running"]),
         Entry(id: "mac-recording", title: "Start or stop a Mac recording",
-              answer: "COS records what this Mac plays and your microphone stays off, so let people know. Use Start recording here, or Record under Record on Mac in Meetings. Stop and save ends it, and the meeting opens in Meetings once it is saved. A recording stops at two hours and keeps everything up to then. Mac recording needs macOS 14.2 or later.",
+              answer: "COS records what this Mac plays and, on its own track, your microphone, so let people know. Turn the microphone track off in Settings under Mac recording. Use Start recording here, or Record under Record on Mac in Meetings. Stop and save ends it, and the meeting opens in Meetings once it is saved. A recording stops at two hours and keeps everything up to then. Mac recording needs macOS 14.2 or later.",
               actions: [.openMeetings],
               source: "cos-starter control/docs/index.html:884 (needs macOS 14.2), :890 (Record under Record on Mac), :916 (Stop and save), :923 (two hours); Sources/MacRecording.swift MacRecordingPanel, MacRecordingNotice",
               groups: [],
@@ -2202,7 +2202,7 @@ enum SetupAssistant {
             switch command {
             case .startRecording:
                 if r.stoppable { return nil }
-                row.detail = "Record this Mac's audio. Microphone off."
+                row.detail = "Record this Mac's audio and your microphone."
                 row.held = recordingHold(r, s)
             case .stopRecording:
                 guard r.stoppable else { return nil }

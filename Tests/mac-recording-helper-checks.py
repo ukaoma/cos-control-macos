@@ -127,6 +127,28 @@ try:
     check(seen[-1][1] == '/api/meeting/save' and json.loads(seen[-1][3])['sessionId'] == capture, 'save exact capture identity')
     check(json.loads(seen[-1][3])['expectedChunkCount']==1,'save binds expected chunk count')
     check(run('status', base)['ok'] and seen[-1][1].startswith('/api/meeting/sessions/'+capture+'/status'), 'status route exact capture')
+    # 0.5.431 (server 7.0.119): the microphone track. Its chunks have their own route, never the system chunks'.
+    mic = spool / 'mic-000000.wav'
+    mic.write_bytes(wav); mic.chmod(0o600)
+    check(run('mic-chunk', dict(base, path=str(mic), chunkIndex=0, elapsed=1))['ok'], 'mic chunk reads its own confined WAV')
+    request = seen[-1]
+    check(request[0] == 'POST' and request[1] == '/api/mac-recording/'+capture+'/mic-chunks?chunkIndex=0&elapsed=1', 'mic chunk route and sequence')
+    check(request[3] == wav and request[2].get('x-cos-server-instance') == 'fixture-server', 'mic chunk: raw WAV with the pin')
+    refused(dict(base, path=str(mic), chunkIndex=True, elapsed=1), 'mic chunk: bool index refused', 'mic-chunk')
+    refused(dict(base, path=str(outside_path := work/'outside-mic.wav'), chunkIndex=0, elapsed=1), 'mic chunk: external path refused', 'mic-chunk')
+    check(run('start', dict(base,startTime=1792026000000,micState='denied',micReason='Microphone not allowed.'))['ok']
+          and json.loads(seen[-1][3]) == {'captureId':capture,'startTime':1792026000000,'sourceType':'mac_system_audio','micState':'denied','micReason':'Microphone not allowed.'},
+          'the microphone state reaches the start body')
+    refused(dict(base,startTime=1792026000000,micState='maybe'), 'an unknown microphone state refused before the network', 'start')
+    refused(dict(base,startTime=1792026000000,micState='on',micReason='line\nbreak'), 'a control character in the reason refused', 'start')
+    check(run('save', dict(base,title='Fixture Mac recording',expectedChunkCount=1,expectedMicChunkCount=3,micState='on'))['ok']
+          and {k: json.loads(seen[-1][3]).get(k) for k in ('expectedMicChunkCount','micState')} == {'expectedMicChunkCount':3,'micState':'on'},
+          'save binds the microphone count and state')
+    refused(dict(base,expectedChunkCount=1,expectedMicChunkCount=-1), 'a negative microphone count refused', 'save')
+    refused(dict(base,expectedChunkCount=1,expectedMicChunkCount=1202), 'a microphone count over the cap refused', 'save')
+    check(run('save', dict(base,title='Fixture Mac recording',expectedChunkCount=1))['ok'] and 'micState' not in json.loads(seen[-1][3])
+          and 'expectedMicChunkCount' not in json.loads(seen[-1][3]), 'no track: the 0.5.430 save body exactly')
+    mic.unlink()
     refused(dict(chunk,serverInstanceId=''), 'missing pin refused')
     refused(dict(chunk,captureId='../outside'), 'traversal capture refused')
     refused(dict(chunk,sessionId='other'), 'conflicting session refused')

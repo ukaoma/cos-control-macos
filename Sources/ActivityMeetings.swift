@@ -2634,7 +2634,12 @@ struct LiveTranscriptPane: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if model.liveTranscriptOpenID?.hasPrefix("mac_") == true {
-                Text("Mac playback · microphone off · voice numbers do not identify people").font(COSType.body(11)).foregroundStyle(.secondary)
+                // 0.5.431: says whether this recording has the microphone track, and why not when it does not.
+                let mine = model.macRecording.manifest?.captureId == model.liveTranscriptOpenID ? model.macRecording.manifest : nil
+                Text(MacRecordingMic.rowLine(state: mine?.micState)).font(COSType.body(11)).foregroundStyle(.secondary)
+                if let state = mine?.micState, MacRecordingMic.isProblem(state), let line = model.macRecording.micLine {
+                    Text(line).font(COSType.body(11, weight: .semibold)).foregroundStyle(COSPalette.amber).fixedSize(horizontal: false, vertical: true)
+                }
                 // An empty feed reads the same whether nothing was said or nothing reached COS; say which (2026-10-15).
                 if model.macRecording.manifest?.captureId == model.liveTranscriptOpenID, let warning = model.macRecording.signalWarning {
                     Text(warning).font(COSType.body(11, weight: .semibold)).foregroundStyle(COSPalette.danger)

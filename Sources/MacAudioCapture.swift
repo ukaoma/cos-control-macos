@@ -2,6 +2,9 @@ import AppKit
 import AVFoundation
 import CoreAudio
 import Foundation
+import os
+
+private let micLog = Logger(subsystem: "com.gotcos.control", category: "mac-recording-mic")
 
 /// Owns only a private, unmuted process tap. This object is never instantiated at app launch.
 /// Native resources and converter state are confined to one utility queue; IO only copies to ring.
@@ -59,7 +62,7 @@ final class MacAudioCapture: @unchecked Sendable {
     }
     private static func checked(_ status: OSStatus, _ operation: String) throws {
         guard status == noErr else {
-            throw MacRecordingError.unavailable("\(operation) failed (\(status)). Check System Settings → Privacy & Security → Screen & System Audio Recording. No microphone is used.")
+            throw MacRecordingError.unavailable("\(operation) failed (\(status)). Check System Settings → Privacy & Security → Screen & System Audio Recording.")
         }
     }
     static func sources() throws -> [MacAudioSource] {
@@ -252,5 +255,212 @@ final class MacAudioCapture: @unchecked Sendable {
                 continuation.resume(returning: interruption)
             }
         }
+    }
+}
+
+/// 0.5.431: the Mac recording's microphone track (MacRecordingMic). Its own AVAudioEngine on the default input, never
+/// the system tap, never mixed: 16 kHz mono PCM16 in 6 s chunks with their own sequence. macOS voice processing (echo
+/// cancellation) is on by default so the speakers' sound is taken out before it reaches the track; the server also
+/// drops a line that only repeats the remote side. A device change (headphones in or out, mid-call) rebuilds the tap on
+/// the new device and pads the gap with silence, so the track stays on the recording's clock. If the microphone cannot
+/// go on, the system recording goes on without it and `failure` says so once.
+final class MacMicCapture: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "com.gotcos.control.mac-recording.mic", qos: .utility)
+    private let engineLock = NSRecursiveLock()
+    private let engine = AVAudioEngine()
+    private let buffer = MacMicBuffer()
+    private var converter: MacMicConverter?
+    private var observer: NSObjectProtocol?
+    private var timer: DispatchSourceTimer?
+    private var tapped = false
+    private var pending = Data()
+    private var frames = 0
+    private var index = 0
+    private var stopped = false
+    private var failed = false
+    private var restarting = false
+    private let anchor: Date
+    private let echoCancel: Bool
+    private let chunk: @Sendable (MacRecordingChunk) -> Bool
+    private let failure: @Sendable (String) -> Void
+    /// Whether voice processing is actually on (it can be refused by the device); logs only.
+    private(set) var echoCancelled = false
+
+    /// `anchor` is when the recording began: the track's frame 0.
+    init(anchor: Date, echoCancel: Bool, chunk: @escaping @Sendable (MacRecordingChunk) -> Bool, failure: @escaping @Sendable (String) -> Void) {
+        self.anchor = anchor; self.echoCancel = echoCancel; self.chunk = chunk; self.failure = failure
+    }
+    /// Whether this Mac has any audio input device at all.
+    static func hasInput() -> Bool {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var device = AudioDeviceID(kAudioObjectUnknown); var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        return AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr && device != kAudioObjectUnknown
+    }
+    func start() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async { [self] in
+                do {
+                    try openEngine()
+                    let timer = DispatchSource.makeTimerSource(queue: queue)
+                    timer.schedule(deadline: .now() + .milliseconds(200), repeating: .milliseconds(200))
+                    timer.setEventHandler { [weak self] in self?.drain() }
+                    self.timer = timer; timer.resume()
+                    continuation.resume()
+                } catch { closeEngine(); continuation.resume(throwing: error) }
+            }
+        }
+    }
+    private func openEngine() throws {
+        engineLock.lock(); defer { engineLock.unlock() }
+        let input = engine.inputNode
+        if echoCancel {
+            // Echo cancellation against what this Mac plays. Other apps' audio is not ducked (the call must stay audible).
+            do {
+                try input.setVoiceProcessingEnabled(true)
+                if #available(macOS 14.0, *) {
+                    input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+                }
+                echoCancelled = true
+            } catch { echoCancelled = false; micLog.notice("voice processing refused, recording without it") }
+        }
+        // The tap uses the device's own format, read now (0.5.329: tapping with any other format raises an uncatchable exception).
+        let format = input.inputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0,
+              let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true),
+              let avConverter = AVAudioConverter(from: format, to: target) else {
+            throw MacRecordingError.unavailable("the microphone format is unavailable")
+        }
+        let box = MacMicConverter(converter: avConverter, target: target, buffer: buffer)
+        converter = box
+        input.removeTap(onBus: 0)
+        input.installTap(onBus: 0, bufferSize: 4096, format: format) { @Sendable pcm, _ in box.consume(pcm) }
+        tapped = true
+        let queue = self.queue
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { @Sendable [weak self] _ in
+            queue.async { [weak self] in self?.restart() }
+        }
+        engine.prepare()
+        try engine.start()
+    }
+    private func closeEngine() {
+        engineLock.lock(); defer { engineLock.unlock() }
+        engine.stop()
+        if tapped { engine.inputNode.removeTap(onBus: 0); tapped = false }
+        if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
+        converter?.finish(); converter = nil
+    }
+    /// Headphones in or out mid-call: the same engine on the new default input, once per change.
+    private func restart() {
+        guard !stopped, !failed, !restarting else { return }
+        restarting = true; defer { restarting = false }
+        drain()
+        closeEngine()
+        do { try openEngine(); micLog.notice("input changed, track continues") }
+        catch { fail("The microphone changed and could not be reopened (\(error.localizedDescription)).") }
+    }
+    /// Once: the microphone ends here, what it heard so far is kept, and the recording goes on without it.
+    private func fail(_ reason: String) {
+        guard !failed, !stopped else { return }
+        timer?.cancel(); timer = nil
+        closeEngine()
+        _ = buffer.takeFailure()
+        if emit() { emitPartial() }
+        failed = true
+        micLog.error("microphone track ended: \(reason, privacy: .public)")
+        failure(reason)
+    }
+    private func drain() {
+        guard !failed, !stopped else { return }
+        if let reason = buffer.takeFailure() { fail(reason); return }
+        if !emit() { fail("Local storage fell behind on the microphone track.") }
+    }
+    /// Moves buffered PCM into whole chunks. False when the writer refused one (storage fell behind).
+    private func emit() -> Bool {
+        let data = buffer.take()
+        let elapsed = Date().timeIntervalSince(anchor)
+        // Keep the track on the recording's clock: a late start or a device change is silence, not a time shift.
+        let pad = MacRecordingMic.padFrames(elapsedSeconds: elapsed - Double(data.count / 2) / 16_000, emittedFrames: frames + pending.count / 2)
+        if pad > 0 { pending.append(Data(count: pad * 2)) }
+        pending.append(data)
+        let size = MacRecordingWAV.framesPerChunk * 2
+        while pending.count >= size {
+            let piece = Data(pending.prefix(size)); pending.removeFirst(size)
+            frames += size / 2
+            guard chunk(.init(index: index, pcm: piece, endFrame: frames, rawSignal: true)) else { return false }
+            index += 1
+        }
+        return true
+    }
+    private func emitPartial() {
+        guard !pending.isEmpty else { return }
+        frames += pending.count / 2
+        _ = chunk(.init(index: index, pcm: pending, endFrame: frames, rawSignal: true))
+        index += 1
+        pending.removeAll()
+    }
+    /// Stops the microphone and hands over its last partial chunk. Safe to call twice.
+    func stop() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            queue.async { [self] in
+                if !stopped && !failed {
+                    timer?.cancel(); timer = nil
+                    closeEngine()
+                    _ = buffer.takeFailure()
+                    if emit() { emitPartial() }
+                }
+                stopped = true
+                continuation.resume()
+            }
+        }
+    }
+}
+
+/// The tap's 16 kHz PCM between drains. Bounded: a drain that stops running cannot grow memory past ~30 s.
+private final class MacMicBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+    private var failure: String?
+    func append(_ bytes: Data) {
+        lock.lock(); defer { lock.unlock() }
+        if data.count + bytes.count > 16_000 * 2 * 30 { failure = failure ?? "The microphone track fell behind."; return }
+        data.append(bytes)
+    }
+    func fail(_ reason: String) { lock.lock(); failure = failure ?? reason; lock.unlock() }
+    func take() -> Data { lock.lock(); defer { lock.unlock() }; let out = data; data = Data(); return out }
+    func takeFailure() -> String? { lock.lock(); defer { lock.unlock() }; let out = failure; failure = nil; return out }
+}
+
+/// AVAudioEngine calls a tap serially; no IO here. Same conversion as dictation's (MacDictation.swift DictationConverter).
+private final class MacMicConverter: @unchecked Sendable {
+    let converter: AVAudioConverter
+    let target: AVAudioFormat
+    let buffer: MacMicBuffer
+    private let lock = NSLock()
+    private var finished = false
+    init(converter: AVAudioConverter, target: AVAudioFormat, buffer: MacMicBuffer) { self.converter = converter; self.target = target; self.buffer = buffer }
+    func finish() {
+        lock.lock(); defer { lock.unlock() }
+        guard !finished else { return }
+        finished = true
+        guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: 4096) else { return }
+        var failure: NSError?
+        let status = converter.convert(to: output, error: &failure) { _, state in state.pointee = .endOfStream; return nil }
+        guard status != .error, failure == nil, output.frameLength > 0, let data = output.int16ChannelData?[0] else { return }
+        buffer.append(Data(bytes: data, count: Int(output.frameLength) * 2))
+    }
+    func consume(_ input: AVAudioPCMBuffer) {
+        lock.lock(); defer { lock.unlock() }
+        guard !finished else { return }
+        let capacity = AVAudioFrameCount(ceil(Double(input.frameLength) * 16_000 / input.format.sampleRate) + 32)
+        guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { buffer.fail("Microphone conversion failed."); return }
+        var supplied = false
+        var failure: NSError?
+        let status = converter.convert(to: output, error: &failure) { _, state in
+            if supplied { state.pointee = .noDataNow; return nil }
+            supplied = true; state.pointee = .haveData; return input
+        }
+        guard status != .error, failure == nil else { buffer.fail("Microphone conversion failed."); return }
+        guard let data = output.int16ChannelData?[0] else { return }
+        buffer.append(Data(bytes: data, count: Int(output.frameLength) * 2))
     }
 }

@@ -100,7 +100,7 @@ for alert in (".confirmationDialog(", "NSAlert", ".alert(", "Record this Mac’s
 # 2026-10-31: plus the ⌘K row's own line, "Record this Mac's audio. Microphone off." (raised by one on purpose). It is the
 # row's description, not the notice: the notice's words still live only in MacRecordingNotice.
 need(sum(src.count('"Record this Mac') for src in sources.values()) == 2 and 'static let title = "Record this Mac\'s audio"' in core
-     and '"Record this Mac\'s audio. Microphone off."' in sources["SetupAssistant.swift"],
+     and '"Record this Mac\'s audio and your microphone."' in sources["SetupAssistant.swift"],
      "the notice's words live in one place")
 panel = body(recording, "struct MacRecordingPanel: View {")
 need('Button("Record") { record() }.buttonStyle(COSPrimaryButtonStyle())' in panel and "Start recording" not in panel and "Set up recording" not in panel,

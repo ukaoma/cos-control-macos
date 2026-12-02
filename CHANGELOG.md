@@ -1,3 +1,11 @@
+## 0.5.431 (build 485)
+
+- Mac recordings now record your microphone too, on its own track beside what the Mac plays, never mixed in. Your words land in the transcript under your own label; the other voices are still told apart on the Mac's audio alone. Needs server 7.0.119.
+- COS asks for Microphone access when you first record. If it is not allowed, the recording panel and the live meeting say so, with Open Microphone settings, and the saved meeting's Captured voices row says the microphone was not allowed. It never falls back to the other participants only without saying so.
+- While your glasses are recording the meeting, they already have your voice, so the Mac's microphone lines are left out for that stretch. If the glasses drop mid-meeting, the microphone covers you from then on.
+- The microphone uses macOS echo cancellation, so what the speakers play does not come back as your words. Headphones in or out mid-call keeps the track going.
+- Settings, Meetings: Record my microphone (on). Off records the other participants only, as before.
+
 ## 0.5.430 (build 484)
 
 - Pairs with server 7.0.117. Control Web gets the compact reply box everywhere, actions on the folded Duo's side rail, photo thumbnails and a viewer, and counts that follow your theme.

@@ -1,8 +1,17 @@
 {
-  "version": "0.5.430",
+  "version": "0.5.431",
   "whatsNew": {
-    "summary": "Pairs with server 7.0.117 and its new Control Web, and new phones can sign up on it. Plus everything in 0.5.429.",
+    "summary": "Mac recordings record your microphone on its own track, so your words are in the transcript. Needs server 7.0.119. Plus everything in 0.5.430.",
     "sections": [
+      {
+        "title": "0.5.431",
+        "items": [
+          "Mac recordings now record your microphone too, on its own track beside what the Mac plays. Your words land in the transcript under your own label. Needs server 7.0.119.",
+          "If Microphone access is not allowed, the recording panel and the live meeting say so, with Open Microphone settings, and the saved meeting says the microphone was not allowed.",
+          "While your glasses record the meeting, the Mac's microphone lines are left out. If the glasses drop, the microphone covers you from then on.",
+          "Settings, Meetings: Record my microphone. Off records the other participants only."
+        ]
+      },
       {
         "title": "0.5.430",
         "items": [

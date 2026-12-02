@@ -151,6 +151,70 @@ func blockMainThread(timeout: TimeInterval, until condition: @escaping @Sendable
         await rejects("endFrame must match PCM frames") { _ = try await spool.append(.init(index: 0, pcm: pcm, endFrame: 15_999), captureId: initial.id) }
         let appended = try await spool.append(.init(index: 0, pcm: pcm, endFrame: 16_000), captureId: initial.id)
         check(appended.chunks.count == 1 && appended.chunks[0].endFrame == 16_000, "journal advances exact frame count")
+        // 0.5.431: the microphone track (MacRecordingMic). Its own names, sequence and acknowledgements; never mixed.
+        do {
+            let micRoot = scratch.appendingPathComponent("mic-recordings")
+            let micSpool = MacRecordingSpool(root: micRoot)
+            var withMic = manifest(901)
+            withMic.micState = "on"; withMic.micChunks = []; withMic.micAcknowledged = 0
+            try await micSpool.write(withMic)
+            check(MacRecordingMic.filename(0) == "mic-000000.wav" && MacRecordingMic.filename(12) == "mic-000012.wav", "mic: own file names")
+            await rejects("mic: nonconsecutive chunk rejected") { _ = try await micSpool.appendMic(.init(index: 1, pcm: pcm, endFrame: 16_000), captureId: withMic.id) }
+            await rejects("mic: endFrame must match PCM frames") { _ = try await micSpool.appendMic(.init(index: 0, pcm: pcm, endFrame: 15_999), captureId: withMic.id) }
+            await rejects("mic: empty chunk rejected") { _ = try await micSpool.appendMic(.init(index: 0, pcm: Data(), endFrame: 0), captureId: withMic.id) }
+            let m1 = try await micSpool.appendMic(.init(index: 0, pcm: pcm, endFrame: 16_000), captureId: withMic.id)
+            check(m1.micChunks?.map(\.filename) == ["mic-000000.wav"] && m1.chunks.isEmpty && m1.micAcknowledged == 0, "mic: journalled beside, never in, the system chunks")
+            let s1 = try await micSpool.append(.init(index: 0, pcm: pcm, endFrame: 16_000), captureId: withMic.id)
+            check(s1.chunks.count == 1 && s1.micChunks?.count == 1, "mic: the system sequence is independent of the mic's")
+            let micPath = try await micSpool.micPath(for: m1.micChunks![0], captureId: withMic.id)
+            check(micPath.hasSuffix("/" + withMic.id + "/mic-000000.wav") && (try? Data(contentsOf: URL(fileURLWithPath: micPath))) == wav, "mic: canonical WAV beside the system chunks")
+            await rejects("mic: a system path is not a mic path") { _ = try await micSpool.micPath(for: s1.chunks[0], captureId: withMic.id) }
+            check(try await MacRecordingSpool(root: micRoot).recoverable().map(\.id) == [withMic.id], "mic: listed for recovery")
+            check(await MacRecordingSpool(root: micRoot).recoveryWarnings().isEmpty, "mic: its journalled files are not audio outside the journal")
+            _ = try await micSpool.acknowledge(withMic.id, index: 0)
+            _ = try await micSpool.markStopped(withMic.id)
+            await rejects("mic: stopped capture cannot append") { _ = try await micSpool.appendMic(.init(index: 1, pcm: pcm, endFrame: 32_000), captureId: withMic.id) }
+            await rejects("mic: saved needs every mic chunk acknowledged") { _ = try await micSpool.markSaved(withMic.id) }
+            await rejects("mic: acknowledgement is in order") { _ = try await micSpool.acknowledgeMic(withMic.id, index: 1) }
+            let acked = try await micSpool.acknowledgeMic(withMic.id, index: 0)
+            check(acked.micAcknowledged == 1 && acked.micDelivered, "mic: acknowledged")
+            let failed = try await micSpool.setMic(withMic.id, state: "failed", reason: MacRecordingMic.failedLine)
+            check(failed.micState == "failed" && failed.micReason == MacRecordingMic.failedLine && failed.micChunks?.count == 1, "mic: a failure keeps what was recorded")
+            await rejects("mic: unknown state refused") { _ = try await micSpool.setMic(withMic.id, state: "maybe", reason: nil) }
+            check(try await micSpool.markSaved(withMic.id).saved, "mic: saved once both tracks are delivered")
+            check(try await MacRecordingSpool(root: micRoot).snapshot(withMic.id).micChunks?.count == 1, "mic: survives a restart")
+            // A journal written before 0.5.431 has no mic keys: it decodes as no track and saves exactly as before.
+            let old = manifest(902)
+            var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(old)) as! [String: Any]
+            json.removeValue(forKey: "micState"); json.removeValue(forKey: "micChunks"); json.removeValue(forKey: "micAcknowledged")
+            let decoded = try JSONDecoder().decode(MacRecordingManifest.self, from: JSONSerialization.data(withJSONObject: json))
+            check(decoded.micState == nil && decoded.micChunks == nil && decoded.micDelivered, "mic: an older journal has no track")
+            try await micSpool.write(decoded)
+            await rejects("mic: no track, no mic chunks") { _ = try await micSpool.appendMic(.init(index: 0, pcm: pcm, endFrame: 16_000), captureId: decoded.id) }
+            var forged = manifest(903); forged.micAcknowledged = 1
+            await rejects("mic: acknowledgements without chunks refused") { try await micSpool.write(forged) }
+            var renamed = manifest(904); renamed.micChunks = [.init(index: 0, filename: "000000.wav", endFrame: 16_000)]; renamed.micAcknowledged = 0
+            await rejects("mic: a mic chunk under a system name refused") { try await micSpool.write(renamed) }
+            // Policy.
+            check(MacRecordingMic.initial(serverHasTrack: false, enabled: true, permission: .authorized, hasInput: true) == nil, "mic: no server track, no state (the old request)")
+            check(MacRecordingMic.initial(serverHasTrack: true, enabled: true, permission: .authorized, hasInput: true)! == ("on", nil), "mic: on")
+            check(MacRecordingMic.initial(serverHasTrack: true, enabled: false, permission: .authorized, hasInput: true)!.state == "off", "mic: off in Settings")
+            check(MacRecordingMic.initial(serverHasTrack: true, enabled: true, permission: .denied, hasInput: true)!.state == "denied"
+                  && MacRecordingMic.initial(serverHasTrack: true, enabled: true, permission: .restricted, hasInput: true)!.state == "denied"
+                  && MacRecordingMic.initial(serverHasTrack: true, enabled: true, permission: .notDetermined, hasInput: true)!.state == "denied", "mic: refused is said, never silent")
+            check(MacRecordingMic.initial(serverHasTrack: true, enabled: true, permission: .authorized, hasInput: false)!.state == "unavailable", "mic: no input")
+            check(MacRecordingMic.isProblem("denied") && MacRecordingMic.isProblem("failed") && !MacRecordingMic.isProblem("on") && !MacRecordingMic.isProblem("off") && !MacRecordingMic.isProblem(nil), "mic: which states warn")
+            check(MacRecordingMic.line(state: "denied", recording: true) == MacRecordingMic.deniedLine && MacRecordingMic.line(state: "on", recording: false) == nil
+                  && MacRecordingMic.line(state: nil, recording: true) == nil, "mic: lines")
+            check(MacRecordingMic.rowLine(state: "on").hasPrefix("Mac playback and your microphone") && MacRecordingMic.rowLine(state: "denied").contains("microphone not recorded")
+                  && MacRecordingMic.rowLine(state: nil).contains("microphone not recorded"), "mic: the live row says it")
+            check(MacRecordingMic.padFrames(elapsedSeconds: 1.2, emittedFrames: 0) == 19_200 && MacRecordingMic.padFrames(elapsedSeconds: 0.4, emittedFrames: 0) == 0
+                  && MacRecordingMic.padFrames(elapsedSeconds: 10, emittedFrames: 160_000) == 0 && MacRecordingMic.padFrames(elapsedSeconds: 10, emittedFrames: 200_000) == 0, "mic: the track stays on the recording's clock")
+            let defaults = UserDefaults(suiteName: "cos-mic-checks-" + UUID().uuidString)!
+            check(MacRecordingMic.enabled(defaults) && MacRecordingMic.echoCancel(defaults), "mic: default on (a default-on change, listed for Miles)")
+            defaults.set(false, forKey: MacRecordingMic.enabledKey)
+            check(!MacRecordingMic.enabled(defaults), "mic: Settings turns it off")
+        }
         // 0.5.336: the grey line's preview WAV, beside the chunks and never in the journal.
         let previewPath = try await spool.writePreview(pcm, captureId: initial.id)
         check(previewPath.hasSuffix("/" + MacRecordingSpool.previewFilename) && (try? Data(contentsOf: URL(fileURLWithPath: previewPath))) == wav,

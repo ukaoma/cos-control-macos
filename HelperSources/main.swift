@@ -18036,7 +18036,7 @@ final class COSControlHelper {
               let payload = envelope["payload"] as? [String: Any] else {
             emit(ok: false, message: "Mac recording request is invalid."); return
         }
-        let allowed = Set(["serverInstanceId", "captureId", "sessionId", "startTime", "sourceType", "path", "chunkIndex", "elapsed", "title", "domain", "expectedChunkCount", "confirm", "liveCues", "previewGen"])
+        let allowed = Set(["serverInstanceId", "captureId", "sessionId", "startTime", "sourceType", "path", "chunkIndex", "elapsed", "title", "domain", "expectedChunkCount", "confirm", "liveCues", "previewGen", "micState", "micReason", "expectedMicChunkCount"])
         guard Set(payload.keys).isSubset(of: allowed) else {
             emit(ok: false, message: "Mac recording request is invalid."); return
         }
@@ -18068,9 +18068,11 @@ final class COSControlHelper {
                 }
                 if flag.boolValue { startBody["liveCues"] = true }
             }
+            // 0.5.431 (server 7.0.119): what the microphone track is doing at the start. Absent sends the 0.5.430 body.
+            guard Self.macRecordingMicFields(payload, into: &startBody) else { emit(ok: false, message: "Mac recording start is invalid."); return }
             path = "/api/mac-recording/start"; method = "POST"
             body = String(data: try JSONSerialization.data(withJSONObject: startBody), encoding: .utf8)
-        case "chunk":
+        case "chunk", "mic-chunk":
             guard let index = payload["chunkIndex"] as? NSNumber, CFGetTypeID(index) != CFBooleanGetTypeID(), index.doubleValue.isFinite,
                   index.doubleValue == Double(index.intValue), (0...100_000).contains(index.intValue),
                   let elapsed = payload["elapsed"] as? NSNumber, CFGetTypeID(elapsed) != CFBooleanGetTypeID(), elapsed.doubleValue.isFinite,
@@ -18080,7 +18082,8 @@ final class COSControlHelper {
             }
             do { audio = try Self.macRecordingAudio(home: home, capture: capture, path: localPath) }
             catch { emit(ok: false, message: "Mac recording audio could not be read safely. The local recording is retained."); return }
-            path = "/api/mac-recording/" + capture + "/chunks?chunkIndex=\(index.intValue)&elapsed=\(elapsed.int64Value)"; method = "POST"
+            // 0.5.431: the microphone track's chunks go to their own route (server 7.0.119), never the system chunks'.
+            path = "/api/mac-recording/" + capture + (operation == "mic-chunk" ? "/mic-chunks" : "/chunks") + "?chunkIndex=\(index.intValue)&elapsed=\(elapsed.int64Value)"; method = "POST"
         case "save":
             var object: [String: Any] = ["sessionId": capture, "serverInstanceId": instance]
             if let count = payload["expectedChunkCount"] {
@@ -18102,6 +18105,14 @@ final class COSControlHelper {
                 }
                 object["domain"] = domain
             }
+            if let count = payload["expectedMicChunkCount"] {
+                guard let count = count as? NSNumber, CFGetTypeID(count) != CFBooleanGetTypeID(), count.doubleValue.isFinite,
+                      count.doubleValue == Double(count.intValue), (0...1_201).contains(count.intValue) else {
+                    emit(ok: false, message: "Mac recording chunk count is invalid."); return
+                }
+                object["expectedMicChunkCount"] = count
+            }
+            guard Self.macRecordingMicFields(payload, into: &object) else { emit(ok: false, message: "Mac recording request is invalid."); return }
             path = "/api/meeting/save"; method = "POST"
             body = String(data: try JSONSerialization.data(withJSONObject: object), encoding: .utf8)
         case "status":
@@ -18144,7 +18155,7 @@ final class COSControlHelper {
         }
         let token = try speakerReviewToken()
         let headers = validInstance ? ["X-COS-Server-Instance": instance] : [:]
-        guard let response = request(path, method: method, token: token, body: body, rawBody: audio, headers: headers, timeout: operation == "chunk" ? 90 : 25) else {
+        guard let response = request(path, method: method, token: token, body: body, rawBody: audio, headers: headers, timeout: ["chunk", "mic-chunk"].contains(operation) ? 90 : 25) else {
             emit(ok: false, message: "The Mac recording server is unavailable. The local recording is retained.", details: ["reason": "server_unavailable"]); return
         }
         guard (200..<300).contains(response.status), var details = response.body else {
@@ -18190,6 +18201,18 @@ final class COSControlHelper {
     }
 
     /// Descriptor-relative traversal refuses symlinked directories, swapped files and hardlinks outside the spool.
+    /// 0.5.431: `micState` (one of five words) and `micReason` (one line), copied only when valid. False refuses the request.
+    static func macRecordingMicFields(_ payload: [String: Any], into object: inout [String: Any]) -> Bool {
+        if let state = payload["micState"] {
+            guard let state = state as? String, ["on", "denied", "off", "unavailable", "failed"].contains(state) else { return false }
+            object["micState"] = state
+        }
+        if let reason = payload["micReason"] {
+            guard let reason = reason as? String, reason.count <= 256, !reason.unicodeScalars.contains(where: { $0.value < 32 }) else { return false }
+            object["micReason"] = reason
+        }
+        return true
+    }
     static func macRecordingAudio(home: URL, capture: String, path: String) throws -> Data {
         func denied() -> HelperError { .message("Unsafe Mac recording audio") }
         guard capture.hasPrefix("mac_"), capture.count == 40, UUID(uuidString: String(capture.dropFirst(4))) != nil else { throw denied() }

@@ -189,7 +189,8 @@ struct MacRecordingChunk: Sendable {
     var digitalSilence: Bool { !rawSignal && MacRecordingSignal.isDigitalZero(pcm) }
 }
 
-/// One explicit remote-playback track. No microphone, glasses, device rerouting, or auto-detection.
+/// One explicit remote-playback track. No glasses, device rerouting, or auto-detection. (0.5.431: the microphone is a
+/// separate track with its own chunks, MacRecordingMic; it is never mixed into this one.)
 enum MacRecordingWAV {
     static let sampleRate = 16_000
     static let framesPerChunk = sampleRate * 6
@@ -224,6 +225,14 @@ struct MacRecordingManifest: Codable, Equatable, Sendable, Identifiable {
     var heardSignal: Bool? = nil
     /// Stored audio known to be exact zeros from start to end: nothing to save, ever.
     var allDigitalSilence: Bool { heardSignal == false && !chunks.isEmpty }
+    /// 0.5.431: the microphone track (MacRecordingMic). All nil in a journal written before 0.5.431, or for a server
+    /// without the track: then delivery and save are exactly as before.
+    var micState: String? = nil
+    var micReason: String? = nil
+    var micChunks: [Chunk]? = nil
+    var micAcknowledged: Int? = nil
+    /// Every microphone chunk has reached COS (true when there is no track).
+    var micDelivered: Bool { (micAcknowledged ?? 0) >= (micChunks?.count ?? 0) }
     struct Chunk: Codable, Equatable, Sendable {
         let index: Int
         let filename: String
@@ -342,7 +351,19 @@ actor MacRecordingSpool {
               value.sourceName.utf8.count <= 2_048, value.title.count <= 160,
               !value.title.unicodeScalars.contains(where: { $0.value < 32 }),
               value.acknowledged >= 0, value.acknowledged <= value.chunks.count, value.chunks.count <= 1_201,
-              !value.saved || (value.stopped && value.acknowledged == value.chunks.count) else { throw invalid() }
+              !value.saved || (value.stopped && value.acknowledged == value.chunks.count && value.micDelivered) else { throw invalid() }
+        if let state = value.micState { guard MacRecordingMic.states.contains(state) else { throw invalid() } }
+        if let reason = value.micReason { guard reason.count <= 256, !reason.unicodeScalars.contains(where: { $0.value < 32 }) else { throw invalid() } }
+        let micChunks = value.micChunks ?? []
+        let micAcknowledged = value.micAcknowledged ?? 0
+        guard micChunks.count <= 1_201, micAcknowledged >= 0, micAcknowledged <= micChunks.count,
+              value.micChunks != nil || value.micAcknowledged == nil else { throw invalid() }
+        var micEnd = 0
+        for (index, chunk) in micChunks.enumerated() {
+            guard chunk.index == index, chunk.filename == MacRecordingMic.filename(index), chunk.endFrame > micEnd,
+                  chunk.endFrame - micEnd <= 16_000 * 30, chunk.endFrame <= 16_000 * 60 * 125 else { throw invalid() }
+            micEnd = chunk.endFrame
+        }
         if let interruption = value.interruption {
             guard interruption.count <= 256, !interruption.unicodeScalars.contains(where: { $0.value < 32 }) else { throw invalid() }
         }
@@ -383,6 +404,43 @@ actor MacRecordingSpool {
         }
         return value
     }
+    /// 0.5.431: what the microphone is doing, for the save and the panel (MacRecordingMic.states).
+    func setMic(_ id: String, state: String, reason: String?) throws -> MacRecordingManifest {
+        var value = try snapshot(id)
+        guard !value.saved, MacRecordingMic.states.contains(state) else { throw invalid() }
+        value.micState = state
+        value.micReason = reason.map { String(String.UnicodeScalarView($0.unicodeScalars.filter { $0.value >= 32 })).prefix(256) }.map(String.init)
+        if value.micChunks == nil { value.micChunks = []; value.micAcknowledged = 0 }
+        try write(value); return value
+    }
+    /// 0.5.431: one microphone chunk, stored like a system chunk (immutable, journalled) under its own name and sequence.
+    /// Accepted until the journal is saved: Stop drains the microphone after the system tap, before markStopped.
+    func appendMic(_ chunk: MacRecordingChunk, captureId: String) throws -> MacRecordingManifest {
+        let value = try snapshot(captureId)
+        let existing = value.micChunks ?? []
+        guard !value.saved, !value.stopped, value.micChunks != nil, existing.count < 1_201, chunk.index == existing.count,
+              chunk.pcm.count % 2 == 0, !chunk.pcm.isEmpty, chunk.endFrame == (existing.last?.endFrame ?? 0) + chunk.pcm.count / 2,
+              chunk.endFrame <= 16_000 * 60 * 125 else {
+            throw MacRecordingError.unavailable("The microphone track stopped: its audio sequence or the two-hour limit was reached.")
+        }
+        let fd = try captureFD(value.captureId, create: false); defer { Darwin.close(fd) }
+        let filename = MacRecordingMic.filename(chunk.index)
+        try atomicWrite(MacRecordingWAV.encode(chunk.pcm), name: filename, in: fd, immutable: true)
+        var next = value
+        next.micChunks = existing + [.init(index: chunk.index, filename: filename, endFrame: chunk.endFrame)]
+        if next.micAcknowledged == nil { next.micAcknowledged = 0 }
+        try write(next); return next
+    }
+    func acknowledgeMic(_ id: String, index: Int) throws -> MacRecordingManifest {
+        var value = try snapshot(id)
+        let count = value.micChunks?.count ?? 0
+        guard !value.saved, (value.micAcknowledged ?? 0) == index, index < count else { throw invalid() }
+        value.micAcknowledged = index + 1; try write(value); return value
+    }
+    func micPath(for chunk: MacRecordingManifest.Chunk, captureId: String) throws -> String {
+        guard chunk.index >= 0, chunk.filename == MacRecordingMic.filename(chunk.index) else { throw invalid() }
+        return try directory(captureId).appendingPathComponent(chunk.filename).path
+    }
     func markStopped(_ id: String) throws -> MacRecordingManifest {
         var value = try snapshot(id); value.stopped = true; try write(value); return value
     }
@@ -391,11 +449,13 @@ actor MacRecordingSpool {
     func markSavedOnServer(_ id: String) throws -> MacRecordingManifest {
         var value = try snapshot(id)
         guard !value.chunks.isEmpty, value.acknowledged == value.chunks.count else { throw MacRecordingError.unavailable("Recording still has pending audio.") }
+        // The server already saved it, so microphone chunks still here can never be added; their files stay on this Mac.
+        if let micChunks = value.micChunks { value.micAcknowledged = micChunks.count }
         value.stopped = true; value.saved = true; try write(value); return value
     }
     func markSaved(_ id: String) throws -> MacRecordingManifest {
         var value = try snapshot(id)
-        guard value.stopped, value.acknowledged == value.chunks.count else { throw MacRecordingError.unavailable("Recording still has pending audio.") }
+        guard value.stopped, value.acknowledged == value.chunks.count, value.micDelivered else { throw MacRecordingError.unavailable("Recording still has pending audio.") }
         value.saved = true; try write(value); return value
     }
     func append(_ chunk: MacRecordingChunk, captureId: String) throws -> MacRecordingManifest {
@@ -469,7 +529,7 @@ actor MacRecordingSpool {
             do {
                 guard validID(name) else { throw invalid() }
                 let value = try snapshot(name)
-                let expected = Set(value.chunks.map(\.filename))
+                let expected = Set(value.chunks.map(\.filename) + (value.micChunks ?? []).map(\.filename))
                 let files = try fm.contentsOfDirectory(atPath: directory(name).path)
                 if files.contains(where: { $0.lowercased().hasSuffix(".wav") && !expected.contains($0) && $0 != Self.previewFilename }) {
                     warnings.append("A Mac recording has audio outside its saved journal. Those files were retained and will not be uploaded automatically.")
@@ -480,6 +540,71 @@ actor MacRecordingSpool {
             }
         }
         return result.sorted { $0.startTime < $1.startTime }
+    }
+}
+
+/// 0.5.431: the Mac recording's microphone track. A Mac recording records what this Mac plays; until 0.5.431 it never
+/// heard the person at the Mac (2026-12-01: a 37-minute Teams call kept none of Miles's lines once his G2 died). The
+/// microphone is now recorded as a SEPARATE track, never mixed into system audio: its own chunks (`mic-000000.wav`), its
+/// own sequence and its own server route (server 7.0.119, `micTrack: true`). The server labels it with the owner's label
+/// directly, keeps remote diarization on system audio alone, and leaves a microphone line out while a G2 covers it.
+enum MacRecordingMic {
+    /// on: recording; denied: macOS refused; off: turned off in Settings; unavailable: no usable microphone;
+    /// failed: it started and then stopped part way.
+    static let states: Set<String> = ["on", "denied", "off", "unavailable", "failed"]
+    /// Settings: record the microphone with Mac recordings. Default on (absent key reads on).
+    static let enabledKey = "macRecording.microphoneTrack"
+    /// Settings: macOS voice processing (echo cancellation) on the microphone. Default on.
+    static let echoCancelKey = "macRecording.microphoneEchoCancel"
+    static func filename(_ index: Int) -> String { String(format: "mic-%06d.wav", index) }
+    static func enabled(_ defaults: UserDefaults = .standard) -> Bool { defaults.object(forKey: enabledKey) as? Bool ?? true }
+    static func echoCancel(_ defaults: UserDefaults = .standard) -> Bool { defaults.object(forKey: echoCancelKey) as? Bool ?? true }
+    enum Permission: Equatable, Sendable { case authorized, notDetermined, denied, restricted }
+    /// The state a recording starts with, before the microphone opens. Never asks: the caller asks on notDetermined.
+    static func initial(serverHasTrack: Bool, enabled: Bool, permission: Permission, hasInput: Bool) -> (state: String, reason: String?)? {
+        guard serverHasTrack else { return nil }
+        guard enabled else { return ("off", offLine) }
+        switch permission {
+        case .denied, .restricted: return ("denied", deniedLine)
+        case .notDetermined: return ("denied", deniedLine)   // only after the person was asked and did not allow it
+        case .authorized: return hasInput ? ("on", nil) : ("unavailable", noInputLine)
+        }
+    }
+    static let deniedLine = "Microphone not allowed. Only the other participants are being recorded. Allow Microphone for COS Control in System Settings, then record again."
+    static let offLine = "Microphone off in Settings. Only the other participants are being recorded."
+    static let noInputLine = "No microphone found. Only the other participants are being recorded."
+    static let failedLine = "The microphone stopped part way. The rest of the recording continues; your voice from then on is not recorded."
+    static func startFailedLine(_ reason: String) -> String { "The microphone could not start (\(reason)). Only the other participants are being recorded." }
+    /// The recording row and panel line for a state; nil when nothing needs saying.
+    static func line(state: String?, recording: Bool) -> String? {
+        switch state {
+        case "on": return recording ? "Recording your microphone on its own track, and the other participants." : nil
+        case "denied": return deniedLine
+        case "off": return offLine
+        case "unavailable": return noInputLine
+        case "failed": return failedLine
+        default: return nil
+        }
+    }
+    /// The live meeting view's one-line source description for a Mac recording.
+    static func rowLine(state: String?) -> String {
+        state == "on" ? "Mac playback and your microphone, each on its own track · voice numbers do not identify people"
+            : "Mac playback · microphone not recorded · voice numbers do not identify people"
+    }
+    /// Whether the line is a problem the person should see in the warning colour.
+    static func isProblem(_ state: String?) -> Bool { ["denied", "unavailable", "failed"].contains(state ?? "") }
+    /// What the panel says it records, before and during a recording.
+    static func recordsLine(enabled: Bool) -> String {
+        enabled ? "Record what this Mac plays and your microphone, each on its own track. Glasses are optional."
+                : "Record what this Mac plays: every app, or one you pick. Your microphone is off in Settings. Glasses are optional."
+    }
+    /// Frames of silence to add so the microphone's timeline stays on the recording's clock (after a late start or a
+    /// device change): the wall-clock frames since the recording began, less the frames already emitted. Never negative;
+    /// under half a second is left alone (normal jitter).
+    static func padFrames(elapsedSeconds: Double, emittedFrames: Int) -> Int {
+        let expected = Int((max(0, elapsedSeconds) * 16_000).rounded(.down))
+        let gap = expected - emittedFrames
+        return gap >= 8_000 ? gap : 0
     }
 }
 
@@ -1063,7 +1188,7 @@ enum MacRecordingNotice {
     static let optionsExpandedKey = "macRecording.optionsExpanded"
     static let title = "Record this Mac's audio"
     static let lines = [
-        "COS records everything your Mac plays (your microphone stays off) and transcribes it live.",
+        "COS records everything your Mac plays, and your microphone on its own track, and transcribes it live.",
         "Let people know you're recording.",
     ]
     /// Only while System Audio Recording has not been granted: macOS's own prompt, which COS cannot style.

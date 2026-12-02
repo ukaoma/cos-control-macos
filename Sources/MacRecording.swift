@@ -1,6 +1,7 @@
 import SwiftUI
 import Combine
 import CoreAudio
+import AVFoundation
 import ApplicationServices
 import os
 
@@ -77,7 +78,7 @@ final class MacRecordingStore: ObservableObject {
             if ["starting", "recording", "stopping"].contains(oldValue) != ["starting", "recording", "stopping"].contains(phase) { activeChanged?(["starting", "recording", "stopping"].contains(phase)) }
         }
     }
-    @Published private(set) var message = "Record what this Mac plays: every app, or one you pick. Your microphone is not recorded. Glasses are optional."
+    @Published private(set) var message = MacRecordingMic.recordsLine(enabled: MacRecordingMic.enabled())
     @Published private(set) var error: String?
     @Published private(set) var manifest: MacRecordingManifest?
     @Published private(set) var recoverable: [MacRecordingManifest] = []
@@ -119,6 +120,15 @@ final class MacRecordingStore: ObservableObject {
     nonisolated static let discardedKey = "macRecording.discardedCaptureIDs"
     /// 0.5.334: the server advertises POST /api/meeting/sessions/:id/discard (capabilities `discard: true`, 6.84.0).
     @Published private(set) var serverDiscard = false
+    /// 0.5.431 (server 7.0.119, capabilities `micTrack: true`): the server takes the microphone track (MacRecordingMic).
+    @Published private(set) var serverMicTrack = false
+    /// The microphone of the recording now running or last run; nil when there is no track.
+    var micState: String? { manifest?.micState }
+    /// What the panel and the recording row say about the microphone (MacRecordingMic.line).
+    var micLine: String? { manifest?.micReason.flatMap { MacRecordingMic.isProblem(manifest?.micState) ? $0 : nil } ?? MacRecordingMic.line(state: manifest?.micState, recording: isRecording) }
+    private var mic: MacMicCapture?
+    private var micContinuation: AsyncStream<MacRecordingChunk>.Continuation?
+    private var micWriterTask: Task<Void, Never>?
     /// 0.5.336 (server 6.86.0): the start's answer about live cues, for "Cues off: ..." in the live view. nil when the
     /// start did not ask, or the server did not say. A refusal never fails the recording.
     @Published private(set) var liveCuesArm: MacLiveCuesArm?
@@ -234,6 +244,7 @@ final class MacRecordingStore: ObservableObject {
                     }
                     instance = id; available = true
                     serverDiscard = result["discard"]?.bool == true
+                    serverMicTrack = result["micTrack"]?.bool == true
                     sources = [.allMacAudio] + (try await Task.detached(priority: .utility) { try MacAudioCapture.sources() }.value)
                     if !sources.contains(where: { $0.id == selectedID }) { selectedID = MacAudioSource.allMacAudioID }
                     // 0.5.351: the server answered, so drop retained captures it already saved (MacRecordingReconcile). After the
@@ -311,6 +322,19 @@ final class MacRecordingStore: ObservableObject {
             recordingLog.notice("system audio before recording: allowed=\(allowed)")
             guard noticeAcknowledged, canStart, available else { return }
         }
+        // 0.5.431: the microphone track. Asked up front, before the first chunk, like system audio above. A no is said on
+        // the panel, the recording row and the saved file's Captured voices row; it never falls back silently.
+        var micStart: (state: String, reason: String?)?
+        if serverMicTrack {
+            var permission = Self.microphonePermission()
+            if permission == .notDetermined, MacRecordingMic.enabled() {
+                _ = await AVCaptureDevice.requestAccess(for: .audio)
+                permission = Self.microphonePermission()
+                guard noticeAcknowledged, canStart, available else { return }
+            }
+            micStart = MacRecordingMic.initial(serverHasTrack: true, enabled: MacRecordingMic.enabled(), permission: permission, hasInput: MacMicCapture.hasInput())
+            recordingLog.notice("microphone before recording: \(micStart?.state ?? "none", privacy: .public)")
+        }
         phase = "starting"; error = nil; noSpeech = false; captureInterruption = nil; silentChunks = 0; heardSound = false; deliveryPaused = false; deliveryFailureTransient = false
         LiveAudiogramFeed.live.reset()
         hearing = MacRecordingHearing.State(); cannotHear = false; failFast = false; cannotHearTitle = nil
@@ -329,6 +353,10 @@ final class MacRecordingStore: ObservableObject {
             var startPayload: [String: JSONValue] = ["captureId": .string(id), "serverInstanceId": .string(instance), "startTime": .number(startTime)]
             let asksCues = liveCuesWanted?() == true
             if asksCues { startPayload["liveCues"] = .bool(true) }
+            if let micStart {
+                startPayload["micState"] = .string(micStart.state)
+                if let reason = micStart.reason { startPayload["micReason"] = .string(reason) }
+            }
             let response = try await invoke("start", startPayload)
             guard startAttempt == attempt, phase == "starting" else { throw CancellationError() }
             guard response["sessionId"]?.string == id, response["speakerPolicy"]?.string == "high-confidence",
@@ -337,9 +365,10 @@ final class MacRecordingStore: ObservableObject {
                 throw MacRecordingError.unavailable("The server did not confirm this recording’s source and strict speaker policy.")
             }
             if asksCues { liveCuesArm = LiveMeeting.arm(response["liveCues"]) }
-            let initial = MacRecordingManifest(captureId: id, startTime: startTime, serverInstanceId: instance,
+            var initial = MacRecordingManifest(captureId: id, startTime: startTime, serverInstanceId: instance,
                 sourceName: source.name, title: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Mac recording" : String(title.prefix(160)),
                 stopped: false, saved: false, acknowledged: 0, chunks: [])
+            if let micStart { initial.micState = micStart.state; initial.micReason = micStart.reason; initial.micChunks = []; initial.micAcknowledged = 0 }
             try await spool.write(initial)
             guard startAttempt == attempt, phase == "starting" else { _ = try await spool.markStopped(id); throw CancellationError() }
             manifest = initial
@@ -387,8 +416,11 @@ final class MacRecordingStore: ObservableObject {
             phase = "recording"
             startWatchdog(id: id, source: source)
             startPreviews(id)
+            if micStart?.state == "on" { await startMicrophone(id) }
             recordingLog.notice("start ok source=\(source.isAllMacAudio ? "all Mac audio" : "one app", privacy: .public) cues=\(asksCues ? (self.liveCuesArm?.armed == true ? "armed" : "refused") : "not asked", privacy: .public)")
-            message = source.isAllMacAudio ? "Recording everything this Mac plays. Microphone off." : "Recording \(source.name) playback only. Microphone off."
+            let micOn = manifest?.micState == "on"
+            message = source.isAllMacAudio ? (micOn ? "Recording everything this Mac plays, and your microphone on its own track." : "Recording everything this Mac plays. Microphone not recorded.")
+                : (micOn ? "Recording \(source.name) playback, and your microphone on its own track." : "Recording \(source.name) playback only. Microphone not recorded.")
         } catch {
             MacRecordingOpenCaptures.shared.remove(id)
             let interruption = await localCapture?.stop(); localContinuation?.finish()
@@ -411,6 +443,68 @@ final class MacRecordingStore: ObservableObject {
             self.error = error.localizedDescription
         }
     }
+    // MARK: Microphone track (0.5.431)
+
+    nonisolated static func microphonePermission() -> MacRecordingMic.Permission {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: return .authorized
+        case .notDetermined: return .notDetermined
+        case .restricted: return .restricted
+        default: return .denied
+        }
+    }
+    /// Opens the microphone on its own engine and its own writer. A microphone that cannot open never stops the system
+    /// recording: the journal says why, and so do the panel, the row and the saved file.
+    private func startMicrophone(_ id: String) async {
+        let spool = self.spool
+        let (stream, continuation) = AsyncStream<MacRecordingChunk>.makeStream(bufferingPolicy: .bufferingOldest(8))
+        micContinuation = continuation
+        micWriterTask = Task.detached(priority: .userInitiated) { [weak self] in
+            for await chunk in stream {
+                do {
+                    let journal = try await spool.appendMic(chunk, captureId: id)
+                    await self?.micStored(journal)
+                } catch {
+                    await self?.micEnded(id, MacRecordingMic.failedLine, log: error.localizedDescription)
+                    break
+                }
+            }
+        }
+        let engine = MacMicCapture(anchor: recordingStartedAt, echoCancel: MacRecordingMic.echoCancel(), chunk: { value in
+            if case .enqueued = continuation.yield(value) { return true }
+            return false
+        }, failure: { [weak self] reason in
+            Task { @MainActor in await self?.micEnded(id, MacRecordingMic.failedLine, log: reason) }
+        })
+        do {
+            try await engine.start()
+            mic = engine
+            recordingLog.notice("microphone track on echoCancel=\(engine.echoCancelled)")
+        } catch {
+            continuation.finish(); micContinuation = nil
+            await micWriterTask?.value; micWriterTask = nil
+            await micEnded(id, MacRecordingMic.startFailedLine(error.localizedDescription), log: error.localizedDescription, unavailable: true)
+        }
+    }
+    private func micStored(_ journal: MacRecordingManifest) {
+        takeStored(journal)
+        deliverPending()
+    }
+    /// The microphone ended on its own (it never ends the recording). Said once, kept in the journal for the save.
+    private func micEnded(_ id: String, _ line: String, log reason: String, unavailable: Bool = false) async {
+        recordingLog.error("microphone track ended: \(reason, privacy: .public)")
+        guard manifest?.captureId == id, manifest?.saved == false, manifest?.micState == "on" else { return }
+        let state = unavailable && (manifest?.micChunks?.isEmpty ?? true) ? "unavailable" : "failed"
+        if let journal = try? await spool.setMic(id, state: state, reason: line) { takeStored(journal) }
+    }
+    /// Stop's first step: the microphone's last partial chunk is stored before anything is marked stopped.
+    private func stopMicrophone() async {
+        if let engine = mic { await engine.stop() }
+        mic = nil
+        micContinuation?.finish(); micContinuation = nil
+        await micWriterTask?.value; micWriterTask = nil
+    }
+
     /// The tap with this store's callbacks. Used by the start and by the watchdog's restart.
     @available(macOS 14.2, *)
     private func makeEngine(id: String, source: MacAudioSource, continuation: AsyncStream<MacRecordingChunk>.Continuation) -> MacAudioCapture {
@@ -439,7 +533,12 @@ final class MacRecordingStore: ObservableObject {
     private func takeStored(_ journal: MacRecordingManifest) {
         guard let current = manifest, current.captureId == journal.captureId else { manifest = journal; return }
         if current.chunks.count > journal.chunks.count { return }
-        var next = journal; next.acknowledged = max(next.acknowledged, current.acknowledged); manifest = next
+        var next = journal; next.acknowledged = max(next.acknowledged, current.acknowledged)
+        // 0.5.431: the microphone's own sequence is never older than what is shown, either.
+        if (current.micChunks?.count ?? 0) > (journal.micChunks?.count ?? 0) { next.micChunks = current.micChunks }
+        if let shown = current.micAcknowledged { next.micAcknowledged = max(next.micAcknowledged ?? 0, shown) }
+        if current.micState == "failed" || current.micState == "unavailable", next.micState == "on" { next.micState = current.micState; next.micReason = current.micReason }
+        manifest = next
     }
 
     // MARK: Watchdog (0.5.351)
@@ -539,6 +638,8 @@ final class MacRecordingStore: ObservableObject {
         previewTask?.cancel(); previewTask = nil
         watchdogTask?.cancel(); watchdogTask = nil; stallLine = nil
         if watchdog.noticePosted, let id = manifest?.captureId { stallCleared?(id) }
+        // 0.5.431: the microphone first, so its last chunk is in the journal before the journal is marked stopped.
+        await stopMicrophone()
         // QA 0.5.313: an interruption is written to the journal and shown once, by MacRecordingInterruption.line (muted for
         // the two-hour limit). Copying it into `error` too showed the same news again in red, and nothing cleared it.
         // 0.5.351 (QA W2): a tap whose capture queue is wedged must not hold Stop. After the bound the stream is finished, the
@@ -895,8 +996,29 @@ final class MacRecordingStore: ObservableObject {
                         self.manifest = current
                         continue
                     }
+                    // 0.5.431: the microphone track, after the system chunks it sits beside (MacRecordingMic).
+                    if let micChunks = current.micChunks, (current.micAcknowledged ?? 0) < micChunks.count {
+                        let chunk = micChunks[current.micAcknowledged ?? 0]
+                        let path = try await self.spool.micPath(for: chunk, captureId: id)
+                        let receipt = try await self.deliveryCall("mic-chunk", captureId: id, ["captureId": .string(id), "serverInstanceId": .string(current.serverInstanceId),
+                            "path": .string(path), "chunkIndex": .number(Double(chunk.index)), "elapsed": .number(Double(chunk.endFrame) / 16)])
+                        guard receipt["sessionId"]?.string == id, receipt["chunkIndex"]?.int == chunk.index, receipt["track"]?.string == "mic",
+                              receipt["serverInstanceId"]?.string == current.serverInstanceId, receipt["asrCompleted"]?.bool == true else {
+                            throw MacRecordingError.unavailable("The server did not acknowledge this exact microphone chunk. Its local copy is retained.")
+                        }
+                        current = try await self.spool.acknowledgeMic(id, index: chunk.index)
+                        guard self.deliveryToken == token else { return }
+                        self.takeStored(current)
+                        continue
+                    }
                     if current.stopped, !current.chunks.isEmpty, !current.saved {
-                        let saved = try await self.deliveryCall("save", captureId: id, ["captureId": .string(id), "serverInstanceId": .string(current.serverInstanceId), "title": .string(MacRecordingNotice.saveTitle(recording: current.title, steer: self.steerTitle?(id))), "expectedChunkCount": .number(Double(current.chunks.count))])
+                        var savePayload: [String: JSONValue] = ["captureId": .string(id), "serverInstanceId": .string(current.serverInstanceId), "title": .string(MacRecordingNotice.saveTitle(recording: current.title, steer: self.steerTitle?(id))), "expectedChunkCount": .number(Double(current.chunks.count))]
+                        if let micChunks = current.micChunks, let micState = current.micState {
+                            savePayload["expectedMicChunkCount"] = .number(Double(micChunks.count))
+                            savePayload["micState"] = .string(micState)
+                            if let reason = current.micReason { savePayload["micReason"] = .string(reason) }
+                        }
+                        let saved = try await self.deliveryCall("save", captureId: id, savePayload)
                         guard saved["saved"]?.bool == true, saved["receiptVersion"]?.int == 1,
                               saved["serverInstanceId"]?.string == current.serverInstanceId,
                               saved["sessionId"]?.string == id, saved["captureId"]?.string == id,
@@ -968,6 +1090,13 @@ final class MacRecordingStore: ObservableObject {
     }
 }
 
+/// 0.5.431: the one fix for a refused microphone: its pane in System Settings (dictation opens the same one).
+@MainActor enum MacRecordingMicSettings {
+    static func open() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") { NSWorkspace.shared.open(url) }
+    }
+}
+
 protocol MacCaptureSession: AnyObject, Sendable {
     /// 0.5.336: the open chunk's index and PCM so far, for the grey line's preview.
     func openChunk() async -> (index: Int, pcm: Data)?
@@ -1007,7 +1136,7 @@ struct MacRecordingPanel: View {
                 if store.isRecording || store.phase == "starting" { Button("Stop and save") { Task { await store.stop() } }.buttonStyle(COSQuietButtonStyle()) }
                 else if !store.occupied, !noticeVisible {
                     Button("Record") { record() }.buttonStyle(COSPrimaryButtonStyle()).disabled(!recordable)
-                        .help("Records everything this Mac plays, with a live transcript. Your microphone stays off")
+                        .help(MacRecordingMic.enabled() ? "Records everything this Mac plays and your microphone, each on its own track, with a live transcript" : "Records everything this Mac plays, with a live transcript. Your microphone is off in Settings")
                 }
             }
             // 0.5.334: the fail-fast's one message, with the two things that can fix it.
@@ -1059,6 +1188,15 @@ struct MacRecordingPanel: View {
                         Text(warning).font(COSType.body(11, weight: .semibold)).foregroundStyle(COSPalette.danger)
                     } else if store.isRecording {
                         Text(store.heardSound ? "Sound detected" : "Listening for sound…").font(COSType.body(11)).foregroundStyle(store.heardSound ? Color.primary : COSPalette.muted)
+                    }
+                    // 0.5.431: what the microphone track is doing. A refusal is said here, with the one thing that fixes it.
+                    if let micLine = store.micLine {
+                        Text(micLine).font(COSType.body(11, weight: MacRecordingMic.isProblem(value.micState) ? .semibold : .regular))
+                            .foregroundStyle(MacRecordingMic.isProblem(value.micState) ? COSPalette.amber : COSPalette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if value.micState == "denied" {
+                            Button("Open Microphone settings") { MacRecordingMicSettings.open() }.buttonStyle(COSQuietButtonStyle())
+                        }
                     }
                     if let interruption = value.interruption {
                         let line = MacRecordingInterruption.line(interruption)
@@ -1596,6 +1734,8 @@ private final class MeetingCardHostingView<Content: View>: NSHostingView<Content
 struct MeetingSuggestSettings: View {
     @ObservedObject var store: MeetingDetectorStore
     @AppStorage(MacRecordingNotice.acknowledgedKey) private var acknowledged = false
+    /// 0.5.431: the microphone track (MacRecordingMic). Default on; read at each Record.
+    @AppStorage(MacRecordingMic.enabledKey) private var micTrack = true
     /// Settings passes the model's recording store so the reset publishes to every view reading it.
     var recording: MacRecordingStore? = nil
     @Environment(\.settingsHubHosted) private var hosted
@@ -1630,6 +1770,7 @@ struct MeetingSuggestSettings: View {
                 }
             }
         }
+        SettingsHubRow("MIC-01") { SettingsHubSwitch(label: "Record my microphone", isOn: $micTrack) }
         SettingsHubRow("MT-02") {
             Button("Show again", action: showNoticeAgain)
                 .buttonStyle(TodayButtonStyle(small: true))
@@ -1643,6 +1784,9 @@ struct MeetingSuggestSettings: View {
                 .controlSize(.small)
                 .disabled(!acknowledged)
                 .help("The next Mac recording shows what COS records and asks once more.")
+            Toggle("Record my microphone with Mac recordings", isOn: $micTrack)
+                .toggleStyle(COSSwitchStyle())
+                .help("Your voice on its own track beside what the Mac plays. Off records the other participants only.")
             Toggle("Suggest recording", isOn: $store.suggestEnabled)
                 .toggleStyle(COSSwitchStyle())
                 .help("Offers to record when Zoom, Teams or Meet uses the microphone. COS never starts or stops it.")

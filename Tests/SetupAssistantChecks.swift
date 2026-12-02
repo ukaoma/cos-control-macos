@@ -516,7 +516,7 @@ import Foundation
         // Ready: the row's words, and no confirm.
         let ready = C.listing(center(), words: "")
         let start = row(ready, "command:startRecording")
-        check(start?.detail == "Record this Mac's audio. Microphone off." && start?.selectable == true, "[the recording row]", "\(String(describing: start))")
+        check(start?.detail == "Record this Mac's audio and your microphone." && start?.selectable == true, "[the recording row]", "\(String(describing: start))")
         check(start.flatMap { C.confirmation($0, healthy()) } == nil, "[Start recording has no confirm]", "")
         check(row(ready, "command:stopRecording") == nil, "[Stop only while recording]", "")
 
