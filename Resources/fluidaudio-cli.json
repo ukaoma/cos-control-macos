@@ -1,11 +1,16 @@
 {
-  "version": "0.17.4",
+  "version": "0.18.5",
   "sourceRepository": "https://github.com/FluidInference/FluidAudio.git",
-  "sourceCommit": "21493f8dac5a97e65742e6ff26f42f164c2fda0f",
+  "sourceCommit": "84f3724aa6fd7b53cb90360270acdf0276665fb4",
   "license": "Apache-2.0",
   "identifier": "com.gotcos.control.fluidaudiocli",
   "team": "NV3X46LLCR",
   "bundlePath": "Contents/Helpers/fluidaudiocli",
-  "builtSHA256": "c200fcac692164c3a653b6ea8a3576b795caf9a87e8e0b430cd70d4a3ee3fb78",
-  "builtBytes": 22040592
+  "builtSHA256": "e5747d2c9e7d90cdb8f3821e2888fb711e5fd23d108a965a1d7181e95f5785bb",
+  "builtBytes": 27043120,
+  "traits": [
+    "Diarizer",
+    "NemoTextProcessing",
+    "TTS"
+  ]
 }

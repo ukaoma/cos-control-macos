@@ -51,16 +51,32 @@ PLIST="$WORK/fluidaudiocli-Info.plist"
 PLIST
 /usr/bin/plutil -lint "$PLIST" >/dev/null
 
+# 0.18.0 made Diarizer, TTS and NemoTextProcessing opt-out package traits (FluidAudio #1001). Name them explicitly from
+# the pin, so an upstream change to the default set can never silently drop the offline diarizer the speaker shadow
+# needs. The CLI target has no #if guards, so it needs all three; Diarizer must always be in the list.
+TRAITS="$(/usr/bin/python3 -I -c 'import json,sys; t=json.load(open(sys.argv[1])).get("traits") or []; print(",".join(t))' "$PIN")"
+if [[ -n "$TRAITS" ]]; then
+  [[ ",$TRAITS," == *",Diarizer,"* ]] || { print -u2 "fluidaudio-cli.json traits must include Diarizer"; exit 65; }
+  TRAIT_ARGS=(--traits "$TRAITS")
+else
+  TRAIT_ARGS=()   # pins before 0.18.0 have no traits
+fi
 cd "$SOURCE"
 "$ROOT/Tests/compile-guard.sh" /usr/bin/swift build -c release --product fluidaudiocli --jobs "${COS_FLUIDAUDIO_JOBS:-4}" \
-  -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$PLIST"
-BIN="$(/usr/bin/swift build -c release --product fluidaudiocli --show-bin-path)/fluidaudiocli"
+  "${TRAIT_ARGS[@]}" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$PLIST"
+BIN="$(/usr/bin/swift build -c release --product fluidaudiocli "${TRAIT_ARGS[@]}" --show-bin-path)/fluidaudiocli"
 [[ -x "$BIN" ]] || { print -u2 "swift build produced no fluidaudiocli"; exit 66; }
 # Only system libraries: the tool must run from Contents/Helpers on a Mac with nothing else installed.
 /usr/bin/otool -L "$BIN" | /usr/bin/tail -n +2 | /usr/bin/awk '{print $1}' | while read -r dependency; do
   case "$dependency" in /System/Library/*|/usr/lib/*) ;; *) print -u2 "External dependency: $dependency"; exit 66 ;; esac
 done
 /usr/bin/vtool -show-build "$BIN" | /usr/bin/grep -q 'minos 14.0' || { print -u2 "fluidaudiocli must target macOS 14.0"; exit 66; }
+# The diarizer must be compiled in: the server's speaker shadow runs `process --mode offline --overlapping-segments
+# --export-embeddings`. The usage text names all three only when the Diarizer trait built (help exits non-zero).
+PROCESS_HELP="$("$BIN" process --help 2>&1 || true)"
+for flag in 'OFFLINE MODE OPTIONS' '--overlapping-segments' '--export-embeddings'; do
+  [[ "$PROCESS_HELP" == *"$flag"* ]] || { print -u2 "fluidaudiocli lacks the offline diarizer ($flag)"; exit 66; }
+done
 # The embedded Info.plist is how the server proves the version: read it back from the Mach-O.
 /usr/bin/python3 -I "$ROOT/Tests/check-fluidaudio-cli.py" "$PIN" "$BIN"
 
